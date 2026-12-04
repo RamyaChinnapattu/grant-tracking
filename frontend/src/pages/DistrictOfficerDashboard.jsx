@@ -81,7 +81,11 @@ export default function DistrictOfficerDashboard() {
   // Metrics
   const totalQueue = allApplications.length;
   const pendingDistrict = queue.filter(
-    (a) => a.workflowStage === "DISTRICT" && (a.status === "PENDING_DISTRICT_VERIFICATION" || a.status === "FIELD_VERIFIED")
+    (a) =>
+      a.workflowStage === "DISTRICT" &&
+      (a.status === "PENDING_DISTRICT_VERIFICATION" ||
+        a.status === "FIELD_VERIFIED" ||
+        a.status === "UNDER_VERIFICATION")
   ).length;
   const underReview = queue.filter(
     (a) => a.workflowStage === "DISTRICT" && a.status === "DISTRICT_REVIEW"
@@ -113,7 +117,9 @@ export default function DistrictOfficerDashboard() {
       if (statusFilter === "PENDING") {
         return (
           app.workflowStage === "DISTRICT" &&
-          (app.status === "PENDING_DISTRICT_VERIFICATION" || app.status === "FIELD_VERIFIED")
+          (app.status === "PENDING_DISTRICT_VERIFICATION" ||
+            app.status === "FIELD_VERIFIED" ||
+            app.status === "UNDER_VERIFICATION")
         );
       }
       if (statusFilter === "UNDER_REVIEW") {
@@ -256,6 +262,7 @@ export default function DistrictOfficerDashboard() {
     selectedApp.workflowStage === "DISTRICT" &&
     (selectedApp.status === "PENDING_DISTRICT_VERIFICATION" ||
       selectedApp.status === "FIELD_VERIFIED" ||
+      selectedApp.status === "UNDER_VERIFICATION" ||
       selectedApp.status === "DISTRICT_REVIEW");
 
   return (

@@ -22,6 +22,8 @@ public class UserController {
     }
 
     private UserResponse toResponse(User user) {
+        var stateEntity = user.getJurisdictionStateEntity();
+        var districtEntity = user.getJurisdictionDistrictEntity();
         return new UserResponse(
                 user.getId(),
                 user.getFullName(),
@@ -31,8 +33,11 @@ public class UserController {
                 user.getActive(),
                 user.getCreatedAt(),
                 user.getOfficerLevel(),
-                user.getJurisdictionState(),
-                user.getJurisdictionDistrict()
+                stateEntity != null ? stateEntity.getName() : user.getJurisdictionState(),
+                districtEntity != null ? districtEntity.getName() : user.getJurisdictionDistrict(),
+                stateEntity != null ? stateEntity.getId() : null,
+                districtEntity != null ? districtEntity.getId() : null,
+                districtEntity != null ? districtEntity.getCode() : null
         );
     }
 

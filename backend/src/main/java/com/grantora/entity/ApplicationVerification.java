@@ -20,11 +20,11 @@ public class ApplicationVerification {
     private VerificationStage stage;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "previous_status", length = 30)
+    @Column(name = "previous_status", length = 40)
     private GrantApplicationStatus previousStatus;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "new_status", length = 30)
+    @Column(name = "new_status", length = 40)
     private GrantApplicationStatus newStatus;
 
     @Enumerated(EnumType.STRING)

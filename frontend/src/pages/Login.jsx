@@ -1,12 +1,34 @@
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import api from "../services/api";
+import { getDashboardHomePath } from "../utils/authSession";
 import "../styles/Login.css";
+
+const ROLE_OPTIONS = [
+  { value: "ADMIN", label: "Administrator (ADMIN)" },
+  { value: "BENEFICIARY", label: "Beneficiary (BENEFICIARY)" },
+  { value: "FIELD_OFFICER", label: "Field Officer (FIELD_OFFICER)" },
+  { value: "DISTRICT_OFFICER", label: "District Officer (DISTRICT_OFFICER)" },
+  { value: "FINANCE_OFFICER", label: "Finance Officer (FINANCE_OFFICER)" },
+];
+
+function extractErrorMessage(err, fallback) {
+  if (!err?.response) {
+    return "Unable to reach the authentication server. Please verify the backend is running.";
+  }
+  const data = err.response.data;
+  if (data?.errors && typeof data.errors === "object") {
+    const firstFieldError = Object.values(data.errors)[0];
+    if (firstFieldError) return String(firstFieldError);
+  }
+  return data?.message || data?.error || fallback;
+}
 
 function Login() {
   const navigate = useNavigate();
 
   const [formData, setFormData] = useState({
+    role: "",
     email: "",
     password: "",
   });
@@ -15,6 +37,7 @@ function Login() {
   const [loading, setLoading] = useState(false);
 
   const handleChange = (e) => {
+    setError("");
     setFormData({
       ...formData,
       [e.target.name]: e.target.value,
@@ -24,10 +47,25 @@ function Login() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
+
+    const trimmedEmail = formData.email.trim();
+    if (!trimmedEmail || !formData.password) {
+      setError("Please enter your email address and password.");
+      return;
+    }
+
     setLoading(true);
 
     try {
-      const response = await api.post("/auth/login", formData);
+      const payload = {
+        email: trimmedEmail,
+        password: formData.password,
+      };
+      if (formData.role) {
+        payload.role = formData.role;
+      }
+
+      const response = await api.post("/auth/login", payload);
       const user = response.data;
 
       localStorage.setItem("token", user.token);
@@ -51,23 +89,19 @@ function Login() {
         localStorage.removeItem("jurisdictionDistrict");
       }
 
-      switch (user.role) {
-        case "ADMIN":
-          navigate("/admin-dashboard");
-          break;
-        case "OFFICER":
-          navigate("/officer-dashboard");
-          break;
-        case "BENEFICIARY":
-          navigate("/beneficiary-dashboard");
-          break;
-        default:
-          setError("Unknown user role");
+      // Always navigate based on the authoritative role returned from the backend database
+      const targetPath = getDashboardHomePath(user.role, user.officerLevel);
+      if (targetPath === "/login") {
+        setError("Unknown user role returned by server.");
+        return;
       }
+      navigate(targetPath, { replace: true });
     } catch (err) {
       setError(
-        err.response?.data?.message ||
-          "Invalid email or password. Please try again."
+        extractErrorMessage(
+          err,
+          "Invalid email, password, or role selection. Please try again."
+        )
       );
     } finally {
       setLoading(false);
@@ -84,20 +118,37 @@ function Login() {
         <h1>Welcome back</h1>
         <p className="auth-subtitle">Sign in to your Grantora government grant portal</p>
 
-        {error && <div className="error-message">{error}</div>}
+        {error && <div className="error-message" role="alert">{error}</div>}
 
-        <label>Email</label>
+        <label htmlFor="login-role">Role (Optional — verified by account)</label>
+        <select
+          id="login-role"
+          name="role"
+          value={formData.role}
+          onChange={handleChange}
+        >
+          <option value="">Auto-detect from my account</option>
+          {ROLE_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+
+        <label htmlFor="login-email">Email Address</label>
         <input
+          id="login-email"
           type="email"
           name="email"
-          placeholder="Enter your email"
+          placeholder="Enter your email address"
           value={formData.email}
           onChange={handleChange}
           required
         />
 
-        <label>Password</label>
+        <label htmlFor="login-password">Password</label>
         <input
+          id="login-password"
           type="password"
           name="password"
           placeholder="Enter your password"
@@ -107,7 +158,7 @@ function Login() {
         />
 
         <button type="submit" disabled={loading}>
-          {loading ? "Logging in..." : "Login"}
+          {loading ? "Signing in..." : "Sign In"}
         </button>
 
         <p>

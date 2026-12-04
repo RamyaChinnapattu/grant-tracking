@@ -95,3 +95,15 @@ test("full disbursement marks step 5 completed and reports Disbursed", () => {
   assert.equal(getStepState(app, 5), "grant-stepper__step--completed");
   assert.match(getPendingActionText(app), /fully disbursed/i);
 });
+
+test("READY_FOR_VERIFICATION routes to active Field Officer verification step", () => {
+  const app = {
+    id: 12,
+    status: "READY_FOR_VERIFICATION",
+    workflowStage: "FIELD",
+  };
+
+  assert.equal(getStepState(app, 1), "grant-stepper__step--completed");
+  assert.equal(getStepState(app, 2), "grant-stepper__step--active");
+  assert.match(getPendingActionText(app), /Field Officer Verification/i);
+});

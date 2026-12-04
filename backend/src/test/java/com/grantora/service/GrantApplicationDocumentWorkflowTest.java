@@ -90,7 +90,7 @@ class GrantApplicationDocumentWorkflowTest {
                         "Eligible", BigDecimal.valueOf(70), LocalDateTime.now()));
         when(verificationWorkflowService.submit(any(), any())).thenAnswer(invocation -> {
             GrantApplication app = invocation.getArgument(0);
-            app.setStatus(GrantApplicationStatus.SUBMITTED);
+            app.setStatus(GrantApplicationStatus.READY_FOR_VERIFICATION);
             return app;
         });
     }
@@ -117,7 +117,7 @@ class GrantApplicationDocumentWorkflowTest {
         var response = applicationService.submitDraft(100L, "beneficiary@test.local");
 
         assertNotNull(response);
-        assertEquals(GrantApplicationStatus.SUBMITTED, application.getStatus());
+        assertEquals(GrantApplicationStatus.READY_FOR_VERIFICATION, application.getStatus());
         verify(verificationWorkflowService).submit(application, "beneficiary@test.local");
     }
 

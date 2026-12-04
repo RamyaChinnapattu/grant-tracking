@@ -22,12 +22,15 @@ import {
 import api from "../services/api";
 import {
   assignApplicationOfficer,
+  autoRouteUnassignedApplications,
   downloadApplicationDocument,
   escalateApplication,
+  getUnassignedVerificationQueue,
   getVerificationHistory,
   getVerificationQueue,
   submitVerificationDecision,
 } from "../services/grantApplicationService";
+import { getAdminDistricts } from "../services/geoService";
 import { PageHeader } from "../components/ui/SaaSPrimitives";
 import {
   formatCurrencyINR,
@@ -82,8 +85,10 @@ function VerificationWorkflow({ historyOnly = false }) {
   const [activeTab, setActiveTab] = useState(historyOnly ? "history" : "queue");
   const [officerTab, setOfficerTab] = useState("ALL_ASSIGNED");
   const [queueApplications, setQueueApplications] = useState([]);
+  const [unassignedApplications, setUnassignedApplications] = useState([]);
   const [historyApplications, setHistoryApplications] = useState([]);
   const [officers, setOfficers] = useState([]);
+  const [districtAssignmentsById, setDistrictAssignmentsById] = useState({});
 
   // Filters
   const [searchQuery, setSearchQuery] = useState("");
@@ -123,6 +128,8 @@ function VerificationWorkflow({ historyOnly = false }) {
 
       if (isAdmin) {
         tasks.push(api.get("/users"));
+        tasks.push(getUnassignedVerificationQueue().catch(() => ({ data: [] })));
+        tasks.push(getAdminDistricts().catch(() => ({ data: [] })));
       }
 
       const results = await Promise.all(tasks);
@@ -138,6 +145,18 @@ function VerificationWorkflow({ historyOnly = false }) {
         setOfficers(
           (usersRes.data || []).filter((user) => user.role === "OFFICER")
         );
+      }
+
+      if (isAdmin && results[3]) {
+        setUnassignedApplications(Array.isArray(results[3].data) ? results[3].data : []);
+      }
+
+      if (isAdmin && results[4]) {
+        const distMap = {};
+        for (const d of results[4].data || []) {
+          distMap[d.id] = d;
+        }
+        setDistrictAssignmentsById(distMap);
       }
     } catch (requestError) {
       setError(messageFrom(requestError, "Unable to load verification workflow data."));
@@ -205,6 +224,7 @@ function VerificationWorkflow({ historyOnly = false }) {
       (app) =>
         app.workflowStage === "FIELD" ||
         app.status === "SUBMITTED" ||
+        app.status === "READY_FOR_VERIFICATION" ||
         app.status === "FIELD_VERIFICATION" ||
         (app.status === "UNDER_VERIFICATION" && app.workflowStage === "FIELD")
     );
@@ -245,6 +265,9 @@ function VerificationWorkflow({ historyOnly = false }) {
       if (officerTab === "COMPLETED") return officerCompleted;
       return officerQueue; // "ALL_ASSIGNED"
     }
+    if (activeTab === "unassigned") {
+      return unassignedApplications;
+    }
     return activeTab === "history" ? historyApplications : queueApplications;
   }, [
     historyOnly,
@@ -256,6 +279,7 @@ function VerificationWorkflow({ historyOnly = false }) {
     officerQueue,
     officerHistory,
     activeTab,
+    unassignedApplications,
     historyApplications,
     queueApplications,
   ]);
@@ -331,17 +355,51 @@ function VerificationWorkflow({ historyOnly = false }) {
   const assignableOfficers = useMemo(() => {
     if (!selected || !isAdmin) return [];
 
-    return officers.filter(
-      (officer) =>
-        officer.active !== false &&
-        officer.officerLevel === selected.workflowStage &&
-        (officer.jurisdictionState || "").trim().toLowerCase() ===
-        (selected.beneficiaryDetails?.state || "").trim().toLowerCase() &&
-        (selected.workflowStage === "FINANCE" ||
-          (officer.jurisdictionDistrict || "").trim().toLowerCase() ===
-          (selected.beneficiaryDetails?.district || "").trim().toLowerCase())
+    const districtId = selected.beneficiaryDetails?.districtId;
+    const districtMaster = districtId ? districtAssignmentsById[districtId] : null;
+    const assignedOfficerIds = new Set(
+      selected.workflowStage === "FIELD"
+        ? (districtMaster?.assignedFieldOfficers || []).map((o) => o.officerId)
+        : selected.workflowStage === "DISTRICT"
+          ? (districtMaster?.assignedDistrictOfficers || []).map((o) => o.officerId)
+          : []
     );
-  }, [selected, isAdmin, officers]);
+
+    return officers.filter((officer) => {
+      if (officer.active === false || officer.officerLevel !== selected.workflowStage) {
+        return false;
+      }
+      if (selected.workflowStage === "FINANCE") {
+        if (
+          selected.beneficiaryDetails?.stateId &&
+          officer.jurisdictionStateId &&
+          Number(officer.jurisdictionStateId) === Number(selected.beneficiaryDetails.stateId)
+        ) {
+          return true;
+        }
+        return (
+          (officer.jurisdictionState || "").trim().toLowerCase() ===
+          (selected.beneficiaryDetails?.state || "").trim().toLowerCase()
+        );
+      }
+      if (assignedOfficerIds.has(officer.id)) {
+        return true;
+      }
+      if (
+        districtId &&
+        officer.jurisdictionDistrictId &&
+        Number(officer.jurisdictionDistrictId) === Number(districtId)
+      ) {
+        return true;
+      }
+      return (
+        (officer.jurisdictionState || "").trim().toLowerCase() ===
+          (selected.beneficiaryDetails?.state || "").trim().toLowerCase() &&
+        (officer.jurisdictionDistrict || "").trim().toLowerCase() ===
+          (selected.beneficiaryDetails?.district || "").trim().toLowerCase()
+      );
+    });
+  }, [selected, isAdmin, officers, districtAssignmentsById]);
 
   const decisions = useMemo(() => {
     if (selectedStage === "FIELD") {
@@ -893,6 +951,19 @@ function VerificationWorkflow({ historyOnly = false }) {
 
           <button
             type="button"
+            className={`verification-tab ${activeTab === "unassigned" ? "verification-tab--active" : ""}`}
+            onClick={() => {
+              setActiveTab("unassigned");
+              setSelected(null);
+            }}
+          >
+            <AlertTriangle size={16} aria-hidden="true" />
+            <span>Unassigned Queue</span>
+            <span className="verification-tab__badge">{unassignedApplications.length}</span>
+          </button>
+
+          <button
+            type="button"
             className={`verification-tab ${activeTab === "history" ? "verification-tab--active" : ""}`}
             onClick={() => {
               setActiveTab("history");
@@ -903,6 +974,36 @@ function VerificationWorkflow({ historyOnly = false }) {
             <span>Verification History</span>
             <span className="verification-tab__badge">{stats.totalHistory}</span>
           </button>
+
+          {activeTab === "unassigned" && unassignedApplications.length > 0 && (
+            <button
+              type="button"
+              className="saas-btn saas-btn--secondary"
+              style={{ marginLeft: "auto" }}
+              onClick={async () => {
+                setSaving(true);
+                setError("");
+                setNotice("");
+                try {
+                  const res = await autoRouteUnassignedApplications();
+                  const count = Array.isArray(res.data) ? res.data.length : 0;
+                  setNotice(
+                    count > 0
+                      ? `Auto-routed ${count} application(s) to matching district officers.`
+                      : "No unassigned applications currently have an active matching officer. Assign officers in District Master first."
+                  );
+                  await loadData();
+                } catch (err) {
+                  setError(messageFrom(err, "Failed to auto-route unassigned applications."));
+                } finally {
+                  setSaving(false);
+                }
+              }}
+              disabled={saving}
+            >
+              Auto-Route Matching Officers
+            </button>
+          )}
         </nav>
       )}
 

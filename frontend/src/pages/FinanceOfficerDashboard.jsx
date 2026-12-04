@@ -29,9 +29,12 @@ import {
   submitVerificationDecision,
 } from "../services/grantApplicationService";
 import { getSchemeById } from "../services/schemeService";
+import FinanceBatchDisbursementWorkspace from "../components/FinanceBatchDisbursementWorkspace";
 import "../styles/OfficerDashboards.css";
+import "../styles/AdminGrantManagement.css";
 
 export default function FinanceOfficerDashboard() {
+  const [workspaceTab, setWorkspaceTab] = useState("disbursements"); // 'disbursements' | 'sanctions'
   const [queue, setQueue] = useState([]);
   const [history, setHistory] = useState([]);
   const [schemesMap, setSchemesMap] = useState({});
@@ -91,7 +94,11 @@ export default function FinanceOfficerDashboard() {
   // Metrics
   const totalQueue = allApplications.length;
   const pendingFinance = queue.filter(
-    (a) => a.workflowStage === "FINANCE" && (a.status === "PENDING_FINANCE_VERIFICATION" || a.status === "DISTRICT_VERIFIED")
+    (a) =>
+      a.workflowStage === "FINANCE" &&
+      (a.status === "PENDING_FINANCE_VERIFICATION" ||
+        a.status === "DISTRICT_VERIFIED" ||
+        a.status === "UNDER_VERIFICATION")
   ).length;
   const underReview = queue.filter(
     (a) => a.workflowStage === "FINANCE" && a.status === "FINANCE_REVIEW"
@@ -123,7 +130,9 @@ export default function FinanceOfficerDashboard() {
       if (statusFilter === "PENDING") {
         return (
           app.workflowStage === "FINANCE" &&
-          (app.status === "PENDING_FINANCE_VERIFICATION" || app.status === "DISTRICT_VERIFIED")
+          (app.status === "PENDING_FINANCE_VERIFICATION" ||
+            app.status === "DISTRICT_VERIFIED" ||
+            app.status === "UNDER_VERIFICATION")
         );
       }
       if (statusFilter === "UNDER_REVIEW") {
@@ -294,6 +303,7 @@ export default function FinanceOfficerDashboard() {
     selectedApp.workflowStage === "FINANCE" &&
     (selectedApp.status === "PENDING_FINANCE_VERIFICATION" ||
       selectedApp.status === "DISTRICT_VERIFIED" ||
+      selectedApp.status === "UNDER_VERIFICATION" ||
       selectedApp.status === "FINANCE_REVIEW");
 
   const requestedNum = Number(selectedApp?.requestedAmount || 0);
@@ -308,21 +318,46 @@ export default function FinanceOfficerDashboard() {
           <span className="officer-dash__eyebrow officer-dash__eyebrow--finance">
             <CircleDollarSign size={14} /> Finance Officer Workspace
           </span>
-          <h1>Financial Review & Sanction Approval Dashboard</h1>
+          <h1>
+            {workspaceTab === "disbursements"
+              ? "Three-Stage Batch Disbursement Release Console"
+              : "Financial Review & Sanction Approval Dashboard"}
+          </h1>
           <p>
-            Conduct final financial verification on applications forwarded from the District Officer. Check requested grant
-            amounts against scheme limits and available budget allocations before sanctioning applications for disbursement.
+            {workspaceTab === "disbursements"
+              ? "Review Admin-approved disbursement plans within your state jurisdiction and execute Stage 1, Stage 2, and Stage 3 batch releases in sequence after verifying conditions and supporting records."
+              : "Conduct final financial verification on applications forwarded from the District Officer. Check requested grant amounts against scheme limits and available budget allocations before sanctioning applications for disbursement."}
           </p>
         </div>
-        <div className="officer-dash__actions">
-          <button className="officer-dash__refresh-btn" onClick={loadData} disabled={loading}>
-            <RefreshCw size={15} className={loading ? "is-spinning" : ""} />
-            <span>{loading ? "Refreshing..." : "Refresh Queue"}</span>
+        <div className="officer-dash__actions" style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className={`mgmt-btn ${workspaceTab === "disbursements" ? "primary" : "secondary"}`}
+            onClick={() => setWorkspaceTab("disbursements")}
+          >
+            <Layers size={15} /> Three-Stage Batch Releases
           </button>
+          <button
+            type="button"
+            className={`mgmt-btn ${workspaceTab === "sanctions" ? "primary" : "secondary"}`}
+            onClick={() => setWorkspaceTab("sanctions")}
+          >
+            <CircleDollarSign size={15} /> Final Sanction Queue ({totalQueue})
+          </button>
+          {workspaceTab === "sanctions" && (
+            <button className="officer-dash__refresh-btn" onClick={loadData} disabled={loading}>
+              <RefreshCw size={15} className={loading ? "is-spinning" : ""} />
+              <span>{loading ? "Refreshing..." : "Refresh Queue"}</span>
+            </button>
+          )}
         </div>
       </header>
 
-      {error && (
+      {workspaceTab === "disbursements" ? (
+        <FinanceBatchDisbursementWorkspace onDataChanged={loadData} />
+      ) : (
+        <>
+          {error && (
         <div className="officer-alert officer-alert--error" role="alert">
           <AlertCircle size={18} /> <span>{error}</span>
         </div>
@@ -831,6 +866,8 @@ export default function FinanceOfficerDashboard() {
             )}
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

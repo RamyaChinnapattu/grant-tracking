@@ -1,5 +1,6 @@
 package com.grantora.service;
 
+import com.grantora.entity.Role;
 import com.grantora.entity.User;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
@@ -13,6 +14,7 @@ import org.springframework.stereotype.Service;
 import javax.crypto.SecretKey;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.Locale;
 
 @Service
 public class JwtService {
@@ -75,10 +77,18 @@ public class JwtService {
         Date now = new Date();
         Date expiry = new Date(now.getTime() + expiration);
 
-        return Jwts.builder()
+        var builder = Jwts.builder()
                 .subject(user.getEmail())
                 .claim("userId", user.getId())
-                .claim("role", user.getRole().name())
+                .claim("role", user.getRole() != null ? user.getRole().name() : null);
+
+        if (user.getRole() == Role.OFFICER
+                && user.getOfficerLevel() != null
+                && !user.getOfficerLevel().isBlank()) {
+            builder.claim("officerLevel", user.getOfficerLevel().trim().toUpperCase(Locale.ROOT));
+        }
+
+        return builder
                 .issuedAt(now)
                 .expiration(expiry)
                 .signWith(secretKey)

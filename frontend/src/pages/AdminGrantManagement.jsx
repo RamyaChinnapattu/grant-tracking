@@ -31,9 +31,11 @@ import {
 import api from "../services/api";
 import {
   createDisbursementPlan,
+  amendDisbursementPlan,
   getDisbursementPlans,
   getEligibleApplications,
   getAllMilestones,
+  updateMilestoneProgress,
   getAllCompliances,
   disburseInstallment,
   deactivateDisbursementPlan,
@@ -146,10 +148,21 @@ export default function AdminGrantManagement() {
 
   // Modals
   const [showCreatePlanModal, setShowCreatePlanModal] = useState(false);
+  const [showAmendPlanModal, setShowAmendPlanModal] = useState(null);
   const [showPlanDetailsModal, setShowPlanDetailsModal] = useState(null);
   const [showDisburseModal, setShowDisburseModal] = useState(null);
   const [showAddReqModal, setShowAddReqModal] = useState(false);
   const [showVerifyModal, setShowVerifyModal] = useState(null);
+
+  // Form states for Plan Amendment
+  const [amendSubmitting, setAmendSubmitting] = useState(false);
+  const [completingMilestoneId, setCompletingMilestoneId] = useState(null);
+  const [amendForm, setAmendForm] = useState({
+    amendmentReason: "",
+    notes: "",
+    allocationMode: "PERCENTAGE",
+    installments: [],
+  });
 
   // Form states for Plan Creation
   const [planAllocationMode, setPlanAllocationMode] = useState("PERCENTAGE");
@@ -223,7 +236,11 @@ export default function AdminGrantManagement() {
       ]);
 
       setFundUtilization(fundRes.data || null);
-      setPlans(plansRes.data || []);
+      const loadedPlans = plansRes.data || [];
+      setPlans(loadedPlans);
+      setShowPlanDetailsModal((prev) =>
+        prev ? loadedPlans.find((p) => p.id === prev.id) || prev : null
+      );
       setEligibleApps(eligibleRes.data || []);
       setMilestones(milestonesRes.data || []);
       setCompliances(compliancesRes.data || []);
@@ -249,6 +266,7 @@ export default function AdminGrantManagement() {
   useEffect(() => {
     const isAnyModalOpen =
       showCreatePlanModal ||
+      showAmendPlanModal ||
       showPlanDetailsModal ||
       showDisburseModal ||
       showAddReqModal ||
@@ -259,6 +277,7 @@ export default function AdminGrantManagement() {
     };
   }, [
     showCreatePlanModal,
+    showAmendPlanModal,
     showPlanDetailsModal,
     showDisburseModal,
     showAddReqModal,
@@ -412,6 +431,134 @@ export default function AdminGrantManagement() {
       await loadAllData(true);
     } catch (err) {
       setError(err.response?.data?.message || "Failed to deactivate plan.");
+    }
+  };
+
+  const hasPendingBatchForPlan = (plan) =>
+    (plan?.stageSummaries || []).some(
+      (s) => s.releaseStatus === "PENDING_CONFIRMATION"
+    );
+
+  const openAmendPlanModal = (plan) => {
+    if (!plan) return;
+    const sorted = [...(plan.installments || [])].sort(
+      (a, b) => (a.installmentNumber || 0) - (b.installmentNumber || 0)
+    );
+    const hasAllPct = sorted.every((i) => i.percentage != null);
+    setAmendForm({
+      amendmentReason: "",
+      notes: plan.notes || "",
+      allocationMode: hasAllPct ? "PERCENTAGE" : "FIXED",
+      installments: sorted.map((inst) => ({
+        installmentNumber: inst.installmentNumber,
+        title: inst.title || `Stage ${inst.installmentNumber}`,
+        percentage: inst.percentage != null ? Number(inst.percentage) : "",
+        amount: inst.amount != null ? Number(inst.amount) : "",
+        plannedReleaseDate: inst.plannedReleaseDate || "",
+        locked: inst.status === "DISBURSED",
+        status: inst.status,
+      })),
+    });
+    setError("");
+    setShowAmendPlanModal(plan);
+  };
+
+  const handleAmendStageFieldChange = (index, field, value) => {
+    setAmendForm((prev) => {
+      const updated = [...prev.installments];
+      updated[index] = { ...updated[index], [field]: value };
+      return { ...prev, installments: updated };
+    });
+  };
+
+  const amendAllocationSummary = useMemo(() => {
+    if (!showAmendPlanModal) {
+      return { isValid: true, totalPct: 100, totalAmount: 0, approvedAmount: 0 };
+    }
+    const approvedAmount = Number(showAmendPlanModal.totalApprovedAmount || 0);
+    const stages = amendForm.installments || [];
+    if (amendForm.allocationMode === "PERCENTAGE") {
+      const totalPct = stages.reduce((sum, s) => sum + (Number(s.percentage) || 0), 0);
+      return {
+        approvedAmount,
+        totalPct,
+        totalAmount: (approvedAmount * totalPct) / 100,
+        isValid: Math.abs(totalPct - 100) < 0.01,
+      };
+    }
+    const totalAmount = stages.reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
+    return {
+      approvedAmount,
+      totalPct: approvedAmount > 0 ? (totalAmount / approvedAmount) * 100 : 0,
+      totalAmount,
+      isValid: Math.abs(totalAmount - approvedAmount) < 0.01,
+    };
+  }, [showAmendPlanModal, amendForm]);
+
+  const handleAmendPlanSubmit = async (e) => {
+    e.preventDefault();
+    if (!showAmendPlanModal || amendSubmitting) return;
+    if (!amendForm.amendmentReason.trim()) {
+      setError("Amendment reason is required for the audit log.");
+      return;
+    }
+    if (!amendAllocationSummary.isValid) {
+      setError(
+        amendForm.allocationMode === "PERCENTAGE"
+          ? `Stage percentages must total 100% (currently ${amendAllocationSummary.totalPct.toFixed(2)}%).`
+          : `Stage amounts must equal ${formatCurrency(amendAllocationSummary.approvedAmount)}.`
+      );
+      return;
+    }
+    setAmendSubmitting(true);
+    setError("");
+    setSuccessMsg("");
+    try {
+      const payload = {
+        amendmentReason: amendForm.amendmentReason.trim(),
+        notes: amendForm.notes || null,
+        installments: amendForm.installments.map((inst) => ({
+          installmentNumber: inst.installmentNumber,
+          title: inst.title?.trim() || `Stage ${inst.installmentNumber}`,
+          percentage:
+            amendForm.allocationMode === "PERCENTAGE"
+              ? Number(inst.percentage)
+              : null,
+          amount:
+            amendForm.allocationMode === "FIXED"
+              ? Number(inst.amount)
+              : null,
+          plannedReleaseDate: inst.plannedReleaseDate || null,
+        })),
+      };
+      await amendDisbursementPlan(showAmendPlanModal.id, payload);
+      setSuccessMsg(`Disbursement plan #${showAmendPlanModal.id} amended with audit record.`);
+      setShowAmendPlanModal(null);
+      await loadAllData(true);
+    } catch (err) {
+      setError(err.response?.data?.message || "Failed to amend disbursement plan.");
+    } finally {
+      setAmendSubmitting(false);
+    }
+  };
+
+  const handleCompleteMilestone = async (milestoneId) => {
+    if (!milestoneId || completingMilestoneId) return;
+    setCompletingMilestoneId(milestoneId);
+    setError("");
+    setSuccessMsg("");
+    try {
+      await updateMilestoneProgress(milestoneId, {
+        progressPercentage: 100,
+        status: "COMPLETED",
+        remarks: "Verified 100% completed by Administrator",
+      });
+      setSuccessMsg("Milestone progress marked 100% completed.");
+      await loadAllData(true);
+    } catch (err) {
+      setError(err.response?.data?.message || "Failed to update milestone progress.");
+    } finally {
+      setCompletingMilestoneId(null);
     }
   };
 
@@ -1352,69 +1499,118 @@ export default function AdminGrantManagement() {
                       <th>Scheduled</th>
                       <th>Disbursed</th>
                       <th>Remaining</th>
+                      <th>3-Stage Finance Progress</th>
                       <th>Status</th>
                       <th className="mgmt-actions-col mgmt-actions-col--wide">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredPlans.map((plan) => (
-                      <tr key={plan.id}>
-                        <td>
-                          <strong>#{plan.id}</strong>
-                        </td>
-                        <td>#{plan.applicationId}</td>
-                        <td>
-                          <div>{plan.beneficiaryName}</div>
-                          {(plan.beneficiaryDistrict || plan.district) && (
-                            <small style={{ color: "#64748b" }}>
-                              {plan.beneficiaryDistrict || plan.district},{" "}
-                              {plan.beneficiaryState || plan.state}
-                            </small>
-                          )}
-                        </td>
-                        <td>{plan.schemeName}</td>
-                        <td>
-                          <strong>{formatCurrency(plan.totalApprovedAmount)}</strong>
-                        </td>
-                        <td>{formatCurrency(plan.totalScheduledAmount)}</td>
-                        <td>{formatCurrency(plan.totalDisbursedAmount)}</td>
-                        <td>
-                          {formatCurrency(
-                            plan.remainingAmount ??
-                            Math.max(
-                              0,
-                              Number(plan.totalApprovedAmount || 0) -
-                              Number(plan.totalDisbursedAmount || 0)
-                            )
-                          )}
-                        </td>
-                        <td>
-                          <span
-                            className={`mgmt-status-badge status-${plan.planStatus?.toLowerCase()}`}
-                          >
-                            {plan.planStatus}
-                          </span>
-                        </td>
-                        <td className="mgmt-actions-col mgmt-actions-col--wide">
-                          <div className="mgmt-action-buttons">
-                            <button
-                              className="mgmt-btn secondary mgmt-btn--table"
-                              onClick={() => setShowPlanDetailsModal(plan)}
-                            >
-                              <Eye size={14} /> View Stages
-                            </button>
-                            {plan.planStatus === "ACTIVE" && (
-                              <button
-                                className="mgmt-btn danger mgmt-btn--table mgmt-btn--table-cancel"
-                                onClick={() => handleDeactivatePlan(plan.id)}
-                              >
-                                Cancel
-                              </button>
+                    {filteredPlans.map((plan) => {
+                      const summaries =
+                        plan.stageSummaries && plan.stageSummaries.length > 0
+                          ? plan.stageSummaries
+                          : (plan.installments || []).map((inst) => ({
+                              stageNumber: inst.installmentNumber,
+                              releaseStatus:
+                                inst.status === "DISBURSED" ? "RELEASED" : "PLANNED",
+                              plannedAmount: inst.amount,
+                              releasedAmount: inst.status === "DISBURSED" ? inst.amount : 0,
+                              releaseReference: inst.paymentReference,
+                            }));
+                      const pendingConfirmation = hasPendingBatchForPlan(plan);
+                      return (
+                        <tr key={plan.id}>
+                          <td>
+                            <strong>#{plan.id}</strong>
+                          </td>
+                          <td>#{plan.applicationId}</td>
+                          <td>
+                            <div>{plan.beneficiaryName}</div>
+                            {(plan.beneficiaryDistrict || plan.district) && (
+                              <small style={{ color: "#64748b" }}>
+                                {plan.beneficiaryDistrict || plan.district},{" "}
+                                {plan.beneficiaryState || plan.state}
+                              </small>
                             )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td>{plan.schemeName}</td>
+                          <td>
+                            <strong>{formatCurrency(plan.totalApprovedAmount)}</strong>
+                          </td>
+                          <td>{formatCurrency(plan.totalScheduledAmount)}</td>
+                          <td>{formatCurrency(plan.totalDisbursedAmount)}</td>
+                          <td>
+                            {formatCurrency(
+                              plan.remainingAmount ??
+                              Math.max(
+                                0,
+                                Number(plan.totalApprovedAmount || 0) -
+                                Number(plan.totalDisbursedAmount || 0)
+                              )
+                            )}
+                          </td>
+                          <td>
+                            <div style={{ display: "flex", gap: "0.3rem", flexWrap: "wrap" }}>
+                              {summaries.map((s) => (
+                                <span
+                                  key={s.stageNumber}
+                                  className={`mgmt-status-badge status-${String(
+                                    s.releaseStatus || "PLANNED"
+                                  ).toLowerCase()}`}
+                                  style={{ fontSize: "0.7rem", padding: "0.18rem 0.45rem" }}
+                                  title={
+                                    s.releaseReference
+                                      ? `Stage ${s.stageNumber}: ${s.releaseStatus} (Ref: ${s.releaseReference})`
+                                      : `Stage ${s.stageNumber}: ${s.releaseStatus}`
+                                  }
+                                >
+                                  S{s.stageNumber}: {String(s.releaseStatus || "PLANNED").replace(/_/g, " ")}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td>
+                            <span
+                              className={`mgmt-status-badge status-${plan.planStatus?.toLowerCase()}`}
+                            >
+                              {plan.planStatus}
+                            </span>
+                          </td>
+                          <td className="mgmt-actions-col mgmt-actions-col--wide">
+                            <div className="mgmt-action-buttons">
+                              <button
+                                className="mgmt-btn secondary mgmt-btn--table"
+                                onClick={() => setShowPlanDetailsModal(plan)}
+                              >
+                                <Eye size={14} /> View Stages
+                              </button>
+                              {plan.planStatus === "ACTIVE" && (
+                                <button
+                                  className="mgmt-btn secondary mgmt-btn--table"
+                                  disabled={pendingConfirmation}
+                                  title={
+                                    pendingConfirmation
+                                      ? "Cannot amend while a batch is awaiting Finance Officer confirmation"
+                                      : "Amend unreleased stages or dates"
+                                  }
+                                  onClick={() => openAmendPlanModal(plan)}
+                                >
+                                  Amend
+                                </button>
+                              )}
+                              {plan.planStatus === "ACTIVE" && (
+                                <button
+                                  className="mgmt-btn danger mgmt-btn--table mgmt-btn--table-cancel"
+                                  onClick={() => handleDeactivatePlan(plan.id)}
+                                >
+                                  Cancel
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -2287,12 +2483,13 @@ export default function AdminGrantManagement() {
               <div
                 style={{
                   display: "grid",
-                  gridTemplateColumns: "1fr 1fr",
-                  gap: "1rem",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                  gap: "0.85rem",
                   marginBottom: "1.25rem",
                   background: "#f8fafc",
                   padding: "1rem",
                   borderRadius: "8px",
+                  border: "1px solid #e2e8f0",
                 }}
               >
                 <div>
@@ -2300,72 +2497,244 @@ export default function AdminGrantManagement() {
                 </div>
                 <div>
                   <strong>Beneficiary:</strong> {showPlanDetailsModal.beneficiaryName}
+                  {(showPlanDetailsModal.beneficiaryDistrict || showPlanDetailsModal.beneficiaryState) && (
+                    <div style={{ fontSize: "0.78rem", color: "#64748b" }}>
+                      {showPlanDetailsModal.beneficiaryDistrict}, {showPlanDetailsModal.beneficiaryState}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <strong>Approved Grant:</strong>{" "}
                   {formatCurrency(showPlanDetailsModal.totalApprovedAmount)}
                 </div>
                 <div>
-                  <strong>Disbursed So Far:</strong>{" "}
-                  {formatCurrency(showPlanDetailsModal.totalDisbursedAmount)}
+                  <strong>Released So Far:</strong>{" "}
+                  <span style={{ color: "#15803d", fontWeight: 700 }}>
+                    {formatCurrency(showPlanDetailsModal.totalDisbursedAmount)}
+                  </span>
                 </div>
                 <div>
-                  <strong>Plan Status:</strong> {showPlanDetailsModal.planStatus}
+                  <strong>Remaining Amount:</strong>{" "}
+                  {formatCurrency(showPlanDetailsModal.remainingAmount)}
+                </div>
+                <div>
+                  <strong>Plan Status:</strong>{" "}
+                  <span className={`mgmt-status-badge status-${showPlanDetailsModal.planStatus?.toLowerCase()}`}>
+                    {showPlanDetailsModal.planStatus}
+                  </span>
+                </div>
+                <div>
+                  <strong>Created By:</strong> {showPlanDetailsModal.createdByName || "Admin"}
                 </div>
                 <div>
                   <strong>Created At:</strong> {formatDate(showPlanDetailsModal.createdAt)}
                 </div>
               </div>
 
-              <h3>Configured Stages &amp; Installments</h3>
+              <h3>Stage-Wise Release Status &amp; Finance Officer Sync</h3>
               <div className="mgmt-table-wrap">
                 <table className="mgmt-table">
                   <thead>
                     <tr>
                       <th>Stage</th>
-                      <th>Share</th>
-                      <th>Amount</th>
-                      <th>Planned Date</th>
-                      <th>Status</th>
+                      <th>Planned</th>
+                      <th>Released / Remaining</th>
+                      <th>Planned / Actual Date</th>
+                      <th>Release Status &amp; Conditions</th>
+                      <th>Reference, Officer &amp; Remarks</th>
                       <th>Milestones</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {(showPlanDetailsModal.installments || []).map((inst) => (
-                      <tr key={inst.id}>
-                        <td>
-                          <strong>Stage {inst.installmentNumber}</strong>
-                          <div>{inst.title}</div>
-                        </td>
-                        <td>{inst.percentage}%</td>
-                        <td>{formatCurrency(inst.amount)}</td>
-                        <td>{formatDate(inst.plannedReleaseDate)}</td>
-                        <td>
-                          <span
-                            className={`mgmt-status-badge status-${inst.status?.toLowerCase()}`}
-                          >
-                            {inst.status}
-                          </span>
-                        </td>
-                        <td>
-                          {(inst.milestones || []).length === 0 ? (
-                            <span style={{ color: "#94a3b8" }}>None</span>
-                          ) : (
-                            (inst.milestones || []).map((m) => (
-                              <div key={m.id} style={{ fontSize: "0.8rem" }}>
-                                <strong>{m.title}</strong>: {m.progressPercentage}%
+                    {(showPlanDetailsModal.installments || []).map((inst) => {
+                      const summary = (showPlanDetailsModal.stageSummaries || []).find(
+                        (s) => s.stageNumber === inst.installmentNumber
+                      );
+                      const releasedAmt =
+                        summary?.releasedAmount ??
+                        (inst.status === "DISBURSED" ? inst.amount : 0);
+                      const remainingAmt =
+                        summary?.remainingAmount ??
+                        Math.max(0, Number(inst.amount || 0) - Number(releasedAmt || 0));
+                      const relStatus =
+                        summary?.releaseStatus ||
+                        (inst.status === "DISBURSED" ? "RELEASED" : "PLANNED");
+                      const actualDt = summary?.actualReleaseDate || inst.actualDisbursementDate;
+                      const relRef = summary?.releaseReference || inst.paymentReference;
+                      const relBy = summary?.releasedByName || inst.disbursedByName;
+                      const relRemarks = summary?.financeRemarks || inst.disbursementRemarks;
+
+                      return (
+                        <tr key={inst.id}>
+                          <td>
+                            <strong>Stage {inst.installmentNumber}</strong>
+                            <div>{inst.title}</div>
+                            <small style={{ color: "#64748b" }}>{inst.percentage}%</small>
+                          </td>
+                          <td>
+                            <strong>{formatCurrency(inst.amount)}</strong>
+                          </td>
+                          <td>
+                            <div style={{ color: "#15803d", fontWeight: 600 }}>
+                              Rel: {formatCurrency(releasedAmt)}
+                            </div>
+                            <small style={{ color: "#64748b" }}>
+                              Rem: {formatCurrency(remainingAmt)}
+                            </small>
+                          </td>
+                          <td>
+                            <div>Plan: {formatDate(inst.plannedReleaseDate)}</div>
+                            <small style={{ color: actualDt ? "#15803d" : "#64748b" }}>
+                              Act: {actualDt ? formatDate(actualDt) : "Pending"}
+                            </small>
+                          </td>
+                          <td>
+                            <span
+                              className={`mgmt-status-badge status-${String(relStatus).toLowerCase()}`}
+                            >
+                              {relStatus}
+                            </span>
+                            {summary?.batchCode && (
+                              <div style={{ fontSize: "0.75rem", color: "#475569", marginTop: "0.2rem" }}>
+                                Batch: {summary.batchCode}
                               </div>
-                            ))
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                            )}
+                            {summary && !summary.conditionsMet && (summary.blockingReasons || []).length > 0 && (
+                              <div style={{ fontSize: "0.74rem", color: "#b45309", marginTop: "0.2rem" }}>
+                                {summary.blockingReasons[0]}
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            {relRef ? (
+                              <div style={{ fontSize: "0.78rem" }}>
+                                <div><strong>Ref:</strong> {relRef}</div>
+                                {relBy && <div style={{ color: "#475569" }}>Officer: {relBy}</div>}
+                                {relRemarks && (
+                                  <div style={{ color: "#64748b", fontStyle: "italic" }}>
+                                    “{relRemarks}”
+                                  </div>
+                                )}
+                              </div>
+                            ) : relRemarks ? (
+                              <div style={{ fontSize: "0.78rem", color: "#64748b" }}>
+                                “{relRemarks}”
+                              </div>
+                            ) : (
+                              <span style={{ color: "#94a3b8", fontSize: "0.8rem" }}>—</span>
+                            )}
+                          </td>
+                          <td>
+                            {(inst.milestones || []).length === 0 ? (
+                              <span style={{ color: "#94a3b8" }}>None</span>
+                            ) : (
+                              (inst.milestones || []).map((m) => (
+                                <div key={m.id} style={{ fontSize: "0.8rem", marginBottom: "0.3rem" }}>
+                                  <div>
+                                    <strong>{m.title}</strong>: {m.progressPercentage}%
+                                  </div>
+                                  {Number(m.progressPercentage || 0) < 100 && (
+                                    <button
+                                      type="button"
+                                      className="mgmt-btn secondary"
+                                      style={{ padding: "0.15rem 0.45rem", fontSize: "0.72rem", marginTop: "0.2rem" }}
+                                      disabled={completingMilestoneId === m.id}
+                                      onClick={() => handleCompleteMilestone(m.id)}
+                                    >
+                                      {completingMilestoneId === m.id ? "Updating…" : "Mark 100%"}
+                                    </button>
+                                  )}
+                                </div>
+                              ))
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
+
+              {(showPlanDetailsModal.releaseHistory || []).length > 0 && (
+                <div style={{ marginTop: "1.25rem" }}>
+                  <h3 style={{ marginBottom: "0.5rem" }}>Finance Officer Release History</h3>
+                  <div className="mgmt-table-wrap">
+                    <table className="mgmt-table">
+                      <thead>
+                        <tr>
+                          <th>Time</th>
+                          <th>Batch</th>
+                          <th>Stage</th>
+                          <th>Action</th>
+                          <th>Amount</th>
+                          <th>Reference</th>
+                          <th>Actor &amp; Remarks</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {showPlanDetailsModal.releaseHistory.map((tx) => (
+                          <tr key={tx.id}>
+                            <td>{formatDate(tx.occurredAt)}</td>
+                            <td><strong>{tx.batchCode}</strong></td>
+                            <td>Stage {tx.stageNumber}</td>
+                            <td>
+                              <span className="mgmt-status-badge">{tx.action}</span>
+                            </td>
+                            <td>{formatCurrency(tx.amount)}</td>
+                            <td>{tx.releaseReference || "—"}</td>
+                            <td>
+                              <div>{tx.actorName}</div>
+                              {tx.remarks && (
+                                <small style={{ color: "#64748b" }}>{tx.remarks}</small>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {(showPlanDetailsModal.auditHistory || []).length > 0 && (
+                <div style={{ marginTop: "1.25rem" }}>
+                  <h3 style={{ marginBottom: "0.5rem" }}>Admin Plan Audit Trail</h3>
+                  <div
+                    style={{
+                      background: "#f8fafc",
+                      border: "1px solid #e2e8f0",
+                      borderRadius: "8px",
+                      padding: "0.75rem",
+                      display: "grid",
+                      gap: "0.45rem",
+                    }}
+                  >
+                    {showPlanDetailsModal.auditHistory.map((a) => (
+                      <div key={a.id} style={{ fontSize: "0.82rem", color: "#334155" }}>
+                        <strong>{a.action}</strong> · {formatDate(a.occurredAt)} · {a.actorName} —{" "}
+                        <span style={{ color: "#475569" }}>{a.details}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="mgmt-modal__footer">
+              {showPlanDetailsModal.planStatus === "ACTIVE" && (
+                <button
+                  type="button"
+                  className="mgmt-btn primary"
+                  disabled={hasPendingBatchForPlan(showPlanDetailsModal)}
+                  onClick={() => {
+                    const target = showPlanDetailsModal;
+                    setShowPlanDetailsModal(null);
+                    openAmendPlanModal(target);
+                  }}
+                >
+                  Amend Unreleased Stages
+                </button>
+              )}
               <button
                 className="mgmt-btn secondary"
                 onClick={() => setShowPlanDetailsModal(null)}
@@ -2768,6 +3137,222 @@ export default function AdminGrantManagement() {
                 </button>
                 <button type="submit" className="mgmt-btn primary">
                   Confirm Waiver
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: ADMIN AMEND DISBURSEMENT PLAN                                      */}
+      {/* ========================================================================= */}
+      {showAmendPlanModal && (
+        <div className="mgmt-modal-overlay" onClick={() => setShowAmendPlanModal(null)}>
+          <div
+            className="mgmt-modal"
+            style={{ maxWidth: "780px", width: "95vw" }}
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+          >
+            <div className="mgmt-modal__header">
+              <h2>Amend Disbursement Plan #{showAmendPlanModal.id}</h2>
+              <button
+                type="button"
+                onClick={() => setShowAmendPlanModal(null)}
+                style={{ background: "none", border: "none", cursor: "pointer" }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <form onSubmit={handleAmendPlanSubmit}>
+              <div className="mgmt-modal__body" style={{ maxHeight: "70vh", overflowY: "auto" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "0.75rem",
+                    background: "#f8fafc",
+                    padding: "0.85rem 1rem",
+                    borderRadius: "8px",
+                    marginBottom: "1rem",
+                    border: "1px solid #e2e8f0",
+                  }}
+                >
+                  <div>
+                    <strong>Beneficiary:</strong> {showAmendPlanModal.beneficiaryName}
+                  </div>
+                  <div>
+                    <strong>Approved Grant Ceiling:</strong>{" "}
+                    {formatCurrency(showAmendPlanModal.totalApprovedAmount)}
+                  </div>
+                  <div>
+                    <strong>Disbursed:</strong>{" "}
+                    {formatCurrency(showAmendPlanModal.totalDisbursedAmount)}
+                  </div>
+                </div>
+
+                <div className="mgmt-form-group">
+                  <label>Allocation Mode</label>
+                  <select
+                    value={amendForm.allocationMode}
+                    onChange={(e) =>
+                      setAmendForm((prev) => ({ ...prev, allocationMode: e.target.value }))
+                    }
+                  >
+                    <option value="PERCENTAGE">Percentage (%)</option>
+                    <option value="FIXED">Fixed Amount (₹)</option>
+                  </select>
+                </div>
+
+                <div style={{ display: "grid", gap: "0.75rem", marginBottom: "1rem" }}>
+                  {amendForm.installments.map((stage, idx) => (
+                    <div
+                      key={stage.installmentNumber}
+                      style={{
+                        border: "1px solid #cbd5e1",
+                        borderRadius: "8px",
+                        padding: "0.75rem",
+                        background: stage.locked ? "#f1f5f9" : "#fff",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          marginBottom: "0.5rem",
+                        }}
+                      >
+                        <strong>Stage {stage.installmentNumber}</strong>
+                        {stage.locked && (
+                          <span className="mgmt-status-badge status-released">
+                            RELEASED — LOCKED
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "2fr 1fr 1fr",
+                          gap: "0.65rem",
+                        }}
+                      >
+                        <div className="mgmt-form-group" style={{ marginBottom: 0 }}>
+                          <label>Stage Title</label>
+                          <input
+                            type="text"
+                            required
+                            disabled={stage.locked}
+                            value={stage.title}
+                            onChange={(e) =>
+                              handleAmendStageFieldChange(idx, "title", e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className="mgmt-form-group" style={{ marginBottom: 0 }}>
+                          <label>
+                            {amendForm.allocationMode === "PERCENTAGE" ? "Share (%)" : "Amount (₹)"}
+                          </label>
+                          {amendForm.allocationMode === "PERCENTAGE" ? (
+                            <input
+                              type="number"
+                              step="0.01"
+                              required
+                              disabled={stage.locked}
+                              value={stage.percentage}
+                              onChange={(e) =>
+                                handleAmendStageFieldChange(idx, "percentage", e.target.value)
+                              }
+                            />
+                          ) : (
+                            <input
+                              type="number"
+                              step="0.01"
+                              required
+                              disabled={stage.locked}
+                              value={stage.amount}
+                              onChange={(e) =>
+                                handleAmendStageFieldChange(idx, "amount", e.target.value)
+                              }
+                            />
+                          )}
+                        </div>
+                        <div className="mgmt-form-group" style={{ marginBottom: 0 }}>
+                          <label>Planned Release Date</label>
+                          <input
+                            type="date"
+                            disabled={stage.locked}
+                            value={stage.plannedReleaseDate || ""}
+                            onChange={(e) =>
+                              handleAmendStageFieldChange(
+                                idx,
+                                "plannedReleaseDate",
+                                e.target.value
+                              )
+                            }
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div
+                  style={{
+                    padding: "0.65rem 0.9rem",
+                    borderRadius: "6px",
+                    marginBottom: "1rem",
+                    fontSize: "0.84rem",
+                    background: amendAllocationSummary.isValid ? "#f0fdf4" : "#fef2f2",
+                    color: amendAllocationSummary.isValid ? "#15803d" : "#b91c1c",
+                    border: `1px solid ${amendAllocationSummary.isValid ? "#bbf7d0" : "#fecaca"}`,
+                  }}
+                >
+                  {amendForm.allocationMode === "PERCENTAGE"
+                    ? `Total Stage Share: ${amendAllocationSummary.totalPct.toFixed(2)}% (Computed: ${formatCurrency(amendAllocationSummary.totalAmount)}) — must equal 100%.`
+                    : `Total Stage Amount: ${formatCurrency(amendAllocationSummary.totalAmount)} — must equal Approved Grant (${formatCurrency(amendAllocationSummary.approvedAmount)}).`}
+                </div>
+
+                <div className="mgmt-form-group">
+                  <label>Plan Notes</label>
+                  <textarea
+                    rows="2"
+                    value={amendForm.notes}
+                    onChange={(e) =>
+                      setAmendForm((prev) => ({ ...prev, notes: e.target.value }))
+                    }
+                  />
+                </div>
+
+                <div className="mgmt-form-group">
+                  <label>Amendment Reason (Audit Log) *</label>
+                  <textarea
+                    rows="2"
+                    required
+                    placeholder="Reason for adjusting unreleased stage dates, titles, or allocations..."
+                    value={amendForm.amendmentReason}
+                    onChange={(e) =>
+                      setAmendForm((prev) => ({ ...prev, amendmentReason: e.target.value }))
+                    }
+                  />
+                </div>
+              </div>
+              <div className="mgmt-modal__footer">
+                <button
+                  type="button"
+                  className="mgmt-btn secondary"
+                  onClick={() => setShowAmendPlanModal(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="mgmt-btn primary"
+                  disabled={amendSubmitting || !amendAllocationSummary.isValid}
+                >
+                  {amendSubmitting ? "Saving Amendment…" : "Save Plan Amendment"}
                 </button>
               </div>
             </form>

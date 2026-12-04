@@ -11,10 +11,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.Order;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 @Component
+@Order(10)
 public class AdminBootstrapRunner implements ApplicationRunner {
 
     private static final Logger logger =
@@ -43,10 +45,8 @@ public class AdminBootstrapRunner implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
 
-        // Check whether an Admin already exists
-        boolean adminExists = userRepository.findAll()
-                .stream()
-                .anyMatch(user -> user.getRole() == Role.ADMIN);
+        // Check whether an Admin already exists without hydrating every user row
+        boolean adminExists = userRepository.existsByRole(Role.ADMIN);
 
         if (adminExists) {
             logger.info("Admin already exists. Bootstrap skipped.");

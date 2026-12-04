@@ -238,6 +238,120 @@ class AuthValidationAndSecurityTest {
         assertTrue(validator.validate(validReq).isEmpty());
     }
 
+    @Test
+    void login_shouldSucceedForAllFiveRolesWhenSelectedRoleMatchesDatabaseRole() {
+        BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+        String encoded = encoder.encode("Password123!");
+        String unitTestSecret = java.util.Base64.getEncoder().encodeToString(
+                "grantora-unit-test-signing-key-32bytes".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        JwtService realJwtService = new JwtService(unitTestSecret, 3600000L, null);
+        AuthService realJwtAuthService = new AuthService(userRepository, realJwtService);
+
+        record RoleCase(String selectedRole, Role dbRole, String officerLevel) {}
+        var cases = java.util.List.of(
+                new RoleCase("ADMIN", Role.ADMIN, null),
+                new RoleCase("BENEFICIARY", Role.BENEFICIARY, null),
+                new RoleCase("FIELD_OFFICER", Role.OFFICER, "FIELD"),
+                new RoleCase("DISTRICT_OFFICER", Role.OFFICER, "DISTRICT"),
+                new RoleCase("FINANCE_OFFICER", Role.OFFICER, "FINANCE")
+        );
+
+        long idCounter = 100L;
+        for (RoleCase tc : cases) {
+            User user = new User();
+            setId(user, idCounter++);
+            user.setEmail(tc.selectedRole().toLowerCase() + "@example.com");
+            user.setFullName("Test " + tc.selectedRole());
+            user.setPassword(encoded);
+            user.setRole(tc.dbRole());
+            user.setOfficerLevel(tc.officerLevel());
+            user.setActive(true);
+
+            when(userRepository.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+
+            Map<String, Object> response = realJwtAuthService.login(
+                    new LoginRequest(user.getEmail(), "Password123!", tc.selectedRole()));
+
+            assertEquals(tc.dbRole().name(), response.get("role"));
+            if (tc.officerLevel() != null) {
+                assertEquals(tc.officerLevel(), response.get("officerLevel"));
+            }
+            assertFalse(response.containsKey("password"));
+            String token = (String) response.get("token");
+            assertNotNull(token);
+            assertTrue(realJwtService.isTokenValid(token, user.getEmail()));
+        }
+    }
+
+    @Test
+    void login_shouldRejectMismatchedRoleSelectionForAllFiveRoles() {
+        BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+        String encoded = encoder.encode("Password123!");
+
+        record Account(String email, Role dbRole, String officerLevel, String expectedSelectedRole) {}
+        var accounts = java.util.List.of(
+                new Account("admin@example.com", Role.ADMIN, null, "ADMIN"),
+                new Account("beneficiary@example.com", Role.BENEFICIARY, null, "BENEFICIARY"),
+                new Account("field@example.com", Role.OFFICER, "FIELD", "FIELD_OFFICER"),
+                new Account("district@example.com", Role.OFFICER, "DISTRICT", "DISTRICT_OFFICER"),
+                new Account("finance@example.com", Role.OFFICER, "FINANCE", "FINANCE_OFFICER")
+        );
+        var allSelectedRoles = java.util.List.of(
+                "ADMIN", "BENEFICIARY", "FIELD_OFFICER", "DISTRICT_OFFICER", "FINANCE_OFFICER");
+
+        long idCounter = 200L;
+        for (Account account : accounts) {
+            User user = new User();
+            setId(user, idCounter++);
+            user.setEmail(account.email());
+            user.setFullName("User");
+            user.setPassword(encoded);
+            user.setRole(account.dbRole());
+            user.setOfficerLevel(account.officerLevel());
+            user.setActive(true);
+
+            when(userRepository.findByEmail(account.email())).thenReturn(Optional.of(user));
+
+            for (String attemptedRole : allSelectedRoles) {
+                if (attemptedRole.equals(account.expectedSelectedRole())) {
+                    continue;
+                }
+                ResponseStatusException ex = assertThrows(
+                        ResponseStatusException.class,
+                        () -> authService.login(new LoginRequest(account.email(), "Password123!", attemptedRole)),
+                        "Expected mismatch rejection for " + account.email() + " selecting " + attemptedRole);
+                assertEquals(403, ex.getStatusCode().value());
+                assertTrue(ex.getReason().contains("Selected role does not match"));
+            }
+        }
+        verify(jwtService, never()).generateToken(any());
+    }
+
+    @Test
+    void login_shouldRejectBlankOrInvalidRoleSelection() {
+        BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+        User user = new User();
+        setId(user, 300L);
+        user.setEmail("user@example.com");
+        user.setPassword(encoder.encode("Password123!"));
+        user.setRole(Role.BENEFICIARY);
+        user.setActive(true);
+
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(user));
+
+        ResponseStatusException blankEx = assertThrows(
+                ResponseStatusException.class,
+                () -> authService.login(new LoginRequest("user@example.com", "Password123!", "   ")));
+        assertEquals(400, blankEx.getStatusCode().value());
+
+        ResponseStatusException invalidEx = assertThrows(
+                ResponseStatusException.class,
+                () -> authService.login(new LoginRequest("user@example.com", "Password123!", "SUPERADMIN")));
+        assertEquals(400, invalidEx.getStatusCode().value());
+
+        verify(jwtService, never()).generateToken(any());
+    }
+
     private void setId(Object entity, Long id) {
         try {
             java.lang.reflect.Field field = entity.getClass().getDeclaredField("id");

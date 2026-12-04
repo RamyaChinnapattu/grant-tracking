@@ -169,6 +169,12 @@
   margin-top: 2px;
 }
 
+.officer-dash__kpi-sub {
+  font-size: 0.74rem;
+  color: var(--color-text-muted);
+  margin-top: 3px;
+}
+
 /* Main Section */
 .officer-dash__section {
   display: flex;

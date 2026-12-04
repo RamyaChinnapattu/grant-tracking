@@ -1,20 +1,13 @@
 
 import { useNavigate } from "react-router-dom";
 import { LogOut } from "lucide-react";
+import { clearAuthSession } from "../utils/authSession";
 
 function LogoutButton({ className = "", isCollapsed = false }) {
   const navigate = useNavigate();
 
   const handleLogout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("userId");
-    localStorage.removeItem("fullName");
-    localStorage.removeItem("email");
-    localStorage.removeItem("role");
-    localStorage.removeItem("officerLevel");
-    localStorage.removeItem("jurisdictionState");
-    localStorage.removeItem("jurisdictionDistrict");
-
+    clearAuthSession();
     navigate("/login", { replace: true });
   };
 

@@ -1,4 +1,3 @@
-
 package com.grantora.security;
 
 import com.grantora.entity.User;
@@ -12,6 +11,9 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -23,6 +25,8 @@ import java.util.List;
 
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+        private static final Logger logger = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
 
         private final JwtService jwtService;
         private final UserRepository userRepository;
@@ -37,15 +41,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         @Override
         protected boolean shouldNotFilter(HttpServletRequest request) {
-
+                if (HttpMethod.OPTIONS.matches(request.getMethod())) {
+                        return true;
+                }
                 String path = request.getServletPath();
-
-                boolean skip = path.equals("/api/auth/login")
-                                || path.equals("/api/auth/register");
-
-                System.out.println("JWT SHOULD SKIP: " + path + " = " + skip);
-
-                return skip;
+                return path != null && (path.equals("/api/auth/login")
+                                || path.equals("/api/auth/register")
+                                || path.startsWith("/api/auth/"));
         }
 
         @Override
@@ -55,10 +57,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         FilterChain filterChain)
                         throws ServletException, IOException {
 
-                System.out.println(
-                                "JWT FILTER: " + request.getMethod()
-                                                + " " + request.getServletPath());
-
                 String authHeader = request.getHeader("Authorization");
 
                 if (authHeader == null || !authHeader.startsWith("Bearer ")) {
@@ -66,7 +64,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         return;
                 }
 
-                String token = authHeader.substring(7);
+                String token = authHeader.substring(7).trim();
+                if (token.isEmpty()) {
+                        filterChain.doFilter(request, response);
+                        return;
+                }
 
                 try {
                         String email = jwtService.extractEmail(token);
@@ -78,6 +80,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                                                 .orElse(null);
 
                                 if (user != null
+                                                && user.getRole() != null
                                                 && Boolean.TRUE.equals(user.getActive())
                                                 && jwtService.isTokenValid(token, email)) {
 
@@ -103,13 +106,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         }
 
                 } catch (JwtException | IllegalArgumentException ex) {
-
+                        logger.debug("Rejected invalid or expired JWT for {}: {}",
+                                        request.getServletPath(), ex.getMessage());
+                        SecurityContextHolder.clearContext();
                         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                         response.setContentType("application/json");
-
                         response.getWriter().write(
-                                        "{\"error\":\"Invalid or expired JWT token\"}");
-
+                                        "{\"error\":\"Invalid or expired JWT token\",\"message\":\"Invalid or expired JWT token\"}");
                         return;
                 }
 

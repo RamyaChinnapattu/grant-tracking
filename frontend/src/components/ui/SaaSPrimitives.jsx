@@ -363,6 +363,7 @@ export function StatusBadge({ status, label }) {
   } else if (
     [
       "SUBMITTED",
+      "READY_FOR_VERIFICATION",
       "UNDER_REVIEW",
       "UNDER_VERIFICATION",
       "FIELD_VERIFICATION",

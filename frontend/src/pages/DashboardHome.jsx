@@ -108,6 +108,7 @@ function BeneficiaryDashboardHome() {
   const underReviewApps = applications.filter((a) =>
     [
       "SUBMITTED",
+      "READY_FOR_VERIFICATION",
       "UNDER_VERIFICATION",
       "FIELD_VERIFICATION",
       "DISTRICT_REVIEW",
@@ -154,6 +155,7 @@ function BeneficiaryDashboardHome() {
         if (
           stage === "FIELD" ||
           status === "FIELD_VERIFICATION" ||
+          status === "READY_FOR_VERIFICATION" ||
           status === "SUBMITTED" ||
           status === "UNDER_VERIFICATION"
         ) {

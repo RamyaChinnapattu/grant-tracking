@@ -87,7 +87,11 @@ export default function FieldOfficerDashboard() {
   // Metrics
   const totalAssigned = allApplications.length;
   const pendingField = queue.filter(
-    (a) => a.workflowStage === "FIELD" && (a.status === "PENDING_FIELD_VERIFICATION" || a.status === "SUBMITTED")
+    (a) =>
+      a.workflowStage === "FIELD" &&
+      (a.status === "PENDING_FIELD_VERIFICATION" ||
+        a.status === "READY_FOR_VERIFICATION" ||
+        a.status === "SUBMITTED")
   ).length;
   const underReview = queue.filter(
     (a) => a.workflowStage === "FIELD" && a.status === "UNDER_VERIFICATION"
@@ -117,13 +121,18 @@ export default function FieldOfficerDashboard() {
 
       if (statusFilter === "ALL") return true;
       if (statusFilter === "PENDING") {
-        return app.workflowStage === "FIELD" && (app.status === "PENDING_FIELD_VERIFICATION" || app.status === "SUBMITTED");
+        return (
+          app.workflowStage === "FIELD" &&
+          (app.status === "PENDING_FIELD_VERIFICATION" ||
+            app.status === "READY_FOR_VERIFICATION" ||
+            app.status === "SUBMITTED")
+        );
       }
       if (statusFilter === "UNDER_REVIEW") {
         return app.status === "UNDER_VERIFICATION";
       }
       if (statusFilter === "VERIFIED") {
-        return app.status === "FIELD_VERIFIED" || app.workflowStage === "DISTRICT" || app.workflowStage === "FINANCE" || a.status === "FINANCE_APPROVED";
+        return app.status === "FIELD_VERIFIED" || app.workflowStage === "DISTRICT" || app.workflowStage === "FINANCE" || app.status === "FINANCE_APPROVED";
       }
       if (statusFilter === "CORRECTION") {
         return app.status === "CORRECTION_REQUIRED" || app.status === "NEEDS_CORRECTION";
@@ -262,6 +271,7 @@ export default function FieldOfficerDashboard() {
     selectedApp &&
     selectedApp.workflowStage === "FIELD" &&
     (selectedApp.status === "PENDING_FIELD_VERIFICATION" ||
+      selectedApp.status === "READY_FOR_VERIFICATION" ||
       selectedApp.status === "SUBMITTED" ||
       selectedApp.status === "UNDER_VERIFICATION");
 

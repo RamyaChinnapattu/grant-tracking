@@ -152,13 +152,45 @@ public class GlobalExceptionHandler {
         log.warn("Data integrity violation processing request to {}: {}",
                 request != null ? request.getRequestURI() : "unknown", ex.getMessage());
 
+        String message = resolveDataIntegrityMessage(ex);
         ApiErrorResponse response = new ApiErrorResponse(
                 HttpStatus.CONFLICT.value(),
                 HttpStatus.CONFLICT.getReasonPhrase(),
-                "Cannot complete this operation because the record is referenced by existing data (such as applications, compliance requirements, or disbursement plans). Deactivate the record instead.",
+                message,
                 request != null ? request.getRequestURI() : ""
         );
         return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
+    }
+
+    private String resolveDataIntegrityMessage(DataIntegrityViolationException ex) {
+        StringBuilder details = new StringBuilder();
+        Throwable cursor = ex;
+        while (cursor != null) {
+            if (cursor.getMessage() != null) {
+                details.append(cursor.getMessage()).append(' ');
+            }
+            cursor = cursor.getCause();
+        }
+        String text = details.toString().toLowerCase(java.util.Locale.ROOT);
+
+        if (text.contains("duplicate entry")
+                || text.contains("unique index")
+                || text.contains("unique constraint")) {
+            return "A conflicting record with these details already exists.";
+        }
+        if (text.contains("cannot delete or update a parent row")
+                || text.contains("referential integrity constraint violation")
+                || text.contains("is still referenced")) {
+            return "Cannot complete this operation because the record is referenced by existing data (such as applications, compliance requirements, or disbursement plans). Deactivate the record instead.";
+        }
+        if (text.contains("cannot add or update a child row")) {
+            return "Cannot save this record because one of its referenced parent records does not exist or is invalid.";
+        }
+        if (text.contains("cannot be null")
+                || text.contains("doesn't have a default value")) {
+            return "Required database fields are missing or incomplete for this operation.";
+        }
+        return "Cannot complete this operation because of a database data integrity constraint.";
     }
 
     @ExceptionHandler(Exception.class)

@@ -17,6 +17,7 @@ import com.grantora.entity.Beneficiary;
 import com.grantora.entity.DisbursementInstallment;
 import com.grantora.entity.DisbursementPlan;
 import com.grantora.entity.DisbursementPlanStatus;
+import com.grantora.entity.EligibilityEvaluationHistory;
 import com.grantora.entity.GrantApplication;
 import com.grantora.entity.GrantApplicationStatus;
 import com.grantora.entity.GrantApplicationStatusHistory;
@@ -29,6 +30,7 @@ import com.grantora.repository.ApplicationDocumentRepository;
 import com.grantora.repository.ApplicationVerificationRepository;
 import com.grantora.repository.BeneficiaryRepository;
 import com.grantora.repository.DisbursementPlanRepository;
+import com.grantora.repository.EligibilityEvaluationHistoryRepository;
 import com.grantora.repository.GrantApplicationRepository;
 import com.grantora.repository.GrantApplicationStatusHistoryRepository;
 import com.grantora.repository.SchemeRepository;
@@ -66,6 +68,7 @@ public class GrantApplicationService {
         private final UserRepository userRepository;
         private final BeneficiaryEmailService beneficiaryEmailService;
         private DisbursementPlanRepository disbursementPlanRepository;
+        private EligibilityEvaluationHistoryRepository evaluationHistoryRepository;
 
         private static final long MAX_DOCUMENT_SIZE = 10L * 1024 * 1024;
         private static final long MAX_DOCUMENTS_PER_APPLICATION = 20;
@@ -112,6 +115,12 @@ public class GrantApplicationService {
         @Autowired(required = false)
         public void setDisbursementPlanRepository(DisbursementPlanRepository disbursementPlanRepository) {
                 this.disbursementPlanRepository = disbursementPlanRepository;
+        }
+
+        @Autowired(required = false)
+        public void setEvaluationHistoryRepository(
+                        EligibilityEvaluationHistoryRepository evaluationHistoryRepository) {
+                this.evaluationHistoryRepository = evaluationHistoryRepository;
         }
 
         @Transactional(readOnly = true)
@@ -179,6 +188,7 @@ public class GrantApplicationService {
         public GrantApplicationResponse createApplication(
                         String email,
                         GrantApplicationRequest request) {
+                boolean submitActive = parseSubmissionStatus(request.submissionStatus());
                 Beneficiary beneficiary = getBeneficiary(email);
                 Scheme scheme = schemeRepository.findById(request.schemeId())
                                 .orElseThrow(() -> new ResponseStatusException(
@@ -197,9 +207,12 @@ public class GrantApplicationService {
 
                 GrantApplication application = new GrantApplication();
                 application.setBeneficiary(beneficiary);
+                application.setState(beneficiary.getStateEntity());
+                application.setDistrict(beneficiary.getDistrictEntity());
                 application.setScheme(scheme);
                 application.setApplicationDetails(request.applicationDetails().trim());
                 application.setRequestedAmount(request.requestedAmount());
+                application.setStatus(GrantApplicationStatus.DRAFT);
                 List<EligibilityAnswer> answers = request.eligibilityAnswers() == null
                                 ? List.of()
                                 : request.eligibilityAnswers();
@@ -207,43 +220,56 @@ public class GrantApplicationService {
                 application.setEligibilityAnswers(answers);
 
                 GrantApplication saved = persistApplication(application);
-                saved.setEligibilityEvaluation(eligibilityScoringService.evaluate(
-                                saved.getId(), scheme, beneficiary, saved.getEligibilityAnswers()));
-                saved = persistApplication(saved);
                 recordStatusHistory(saved.getId(), null, saved.getStatus(), "CREATED",
                                 getUser(email), "Application draft created.");
-                return toResponse(saved);
+
+                if (!submitActive) {
+                        return toResponse(saved);
+                }
+
+                return submitInternal(saved, email);
         }
 
+        @Transactional(noRollbackFor = ResponseStatusException.class)
         public GrantApplicationResponse updateDraft(
                         Long id,
                         String email,
                         GrantApplicationUpdateRequest request) {
+                boolean submitActive = parseSubmissionStatus(request.submissionStatus());
                 GrantApplication application = findApplicationForUpdate(id);
                 requireOwner(application, email);
                 requireEditable(application);
 
                 application.setApplicationDetails(request.applicationDetails().trim());
                 application.setRequestedAmount(request.requestedAmount());
+                if (application.getBeneficiary() != null) {
+                        application.setState(application.getBeneficiary().getStateEntity());
+                        application.setDistrict(application.getBeneficiary().getDistrictEntity());
+                }
                 if (request.eligibilityAnswers() != null) {
                         validateAnswers(application.getScheme(), request.eligibilityAnswers());
                         application.setEligibilityAnswers(request.eligibilityAnswers());
                 }
-                application.setEligibilityEvaluation(eligibilityScoringService.evaluate(
-                                application.getId(),
-                                application.getScheme(),
-                                application.getBeneficiary(),
-                                application.getEligibilityAnswers()));
 
                 GrantApplication saved = persistApplication(application);
                 recordStatusHistory(saved.getId(), saved.getStatus(), saved.getStatus(),
                                 "DRAFT_UPDATED", getUser(email), "Application details updated.");
-                return toResponse(saved);
+
+                if (!submitActive) {
+                        return toResponse(saved);
+                }
+
+                return submitInternal(saved, email);
         }
 
+        @Transactional(noRollbackFor = ResponseStatusException.class)
         public GrantApplicationResponse submitDraft(Long id, String email) {
                 GrantApplication application = findApplicationForUpdate(id);
                 requireOwner(application, email);
+                return submitInternal(application, email);
+        }
+
+        private GrantApplicationResponse submitInternal(GrantApplication application, String email) {
                 if (application.getStatus() != GrantApplicationStatus.DRAFT
                                 && application.getStatus() != GrantApplicationStatus.NEEDS_CORRECTION) {
                         throw new ResponseStatusException(
@@ -252,6 +278,14 @@ public class GrantApplicationService {
                 }
 
                 validateForSubmission(application);
+                if (application.getBeneficiary() != null) {
+                        if (application.getDistrict() == null && application.getBeneficiary().getDistrictEntity() != null) {
+                                application.setDistrict(application.getBeneficiary().getDistrictEntity());
+                        }
+                        if (application.getState() == null && application.getBeneficiary().getStateEntity() != null) {
+                                application.setState(application.getBeneficiary().getStateEntity());
+                        }
+                }
                 GrantApplicationStatus previousStatus = application.getStatus();
                 var evaluation = eligibilityScoringService.evaluate(
                                 application.getId(),
@@ -259,27 +293,93 @@ public class GrantApplicationService {
                                 application.getBeneficiary(),
                                 application.getEligibilityAnswers());
                 application.setEligibilityEvaluation(evaluation);
+                recordEvaluationHistory(application, evaluation);
                 if (!"ELIGIBLE".equals(evaluation.eligibilityStatus())) {
+                        persistApplication(application);
                         String message = "NEEDS_MORE_INFORMATION".equals(evaluation.eligibilityStatus())
                                         ? "Complete the missing eligibility information before submitting."
                                         : "This application does not meet the mandatory eligibility criteria.";
                         throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, message);
                 }
-                if (application.getSubmittedAt() == null) {
-                        application.setSubmittedAt(LocalDateTime.now());
-                }
                 GrantApplication submitted = verificationWorkflowService.submit(application, email);
+                if (submitted.getSubmittedAt() == null) {
+                        submitted.setSubmittedAt(LocalDateTime.now());
+                }
                 String action = previousStatus == GrantApplicationStatus.NEEDS_CORRECTION
                                 ? "RESUBMITTED"
                                 : "SUBMITTED";
-                recordStatusHistory(submitted.getId(), previousStatus, submitted.getStatus(),
+                GrantApplicationStatusHistory statusEntry = recordStatusHistory(
+                                submitted.getId(), previousStatus, submitted.getStatus(),
                                 action, getUser(email), action.equals("RESUBMITTED")
                                                 ? "Beneficiary resubmitted the corrected application."
                                                 : "Beneficiary submitted the application.");
                 if (beneficiaryEmailService != null) {
-                        beneficiaryEmailService.sendApplicationSubmittedEmail(submitted);
+                        if ("RESUBMITTED".equals(action)) {
+                                beneficiaryEmailService.sendStatusUpdateEmail(
+                                                submitted,
+                                                previousStatus,
+                                                submitted.getStatus(),
+                                                submitted.getWorkflowStage(),
+                                                statusEntry != null ? statusEntry.getId() : null,
+                                                "Beneficiary resubmitted the corrected application.");
+                        } else {
+                                beneficiaryEmailService.sendApplicationSubmittedEmail(submitted);
+                        }
                 }
                 return toResponse(submitted);
+        }
+
+        private void recordEvaluationHistory(
+                        GrantApplication application,
+                        com.grantora.dto.EligibilityEvaluationResult evaluation) {
+                if (evaluationHistoryRepository == null
+                                || application == null
+                                || application.getId() == null
+                                || evaluation == null) {
+                        return;
+                }
+                Scheme scheme = application.getScheme();
+                int configVersion = scheme != null && scheme.getEligibilityConfigurationVersion() != null
+                                && scheme.getEligibilityConfigurationVersion() > 0
+                                                ? scheme.getEligibilityConfigurationVersion()
+                                                : 1;
+                EligibilityEvaluationHistory history = new EligibilityEvaluationHistory();
+                history.setApplication(application);
+                history.setConfigurationVersion(configVersion);
+                history.setResult(evaluation);
+                history.setEvaluatedAt(evaluation.evaluatedAt() != null
+                                ? evaluation.evaluatedAt()
+                                : LocalDateTime.now());
+                evaluationHistoryRepository.save(history);
+        }
+
+        private boolean parseSubmissionStatus(String submissionStatus) {
+                if (submissionStatus == null || submissionStatus.isBlank()) {
+                        return false;
+                }
+                String normalized = submissionStatus.trim().toUpperCase(Locale.ROOT);
+                if ("DRAFT".equals(normalized)) {
+                        return false;
+                }
+                if ("ACTIVE".equals(normalized)) {
+                        return true;
+                }
+                if ("READY_FOR_VERIFICATION".equals(normalized)
+                                || "SUBMITTED".equals(normalized)
+                                || "UNDER_VERIFICATION".equals(normalized)
+                                || "FIELD_VERIFICATION".equals(normalized)
+                                || "DISTRICT_REVIEW".equals(normalized)
+                                || "FINANCE_REVIEW".equals(normalized)
+                                || "UNDER_REVIEW".equals(normalized)
+                                || "APPROVED".equals(normalized)
+                                || "REJECTED".equals(normalized)) {
+                        throw new ResponseStatusException(
+                                        HttpStatus.FORBIDDEN,
+                                        "Beneficiaries cannot manually bypass eligibility evaluation or set verification status.");
+                }
+                throw new ResponseStatusException(
+                                HttpStatus.BAD_REQUEST,
+                                "Application submission status must be DRAFT or ACTIVE.");
         }
 
         public void deleteDraft(Long id, String email) {
@@ -368,6 +468,19 @@ public class GrantApplicationService {
         }
 
         @Transactional(readOnly = true)
+        public List<GrantApplicationResponse> getUnassignedVerificationQueue(String email, boolean admin) {
+                return verificationWorkflowService.getUnassignedQueue(email, admin).stream()
+                                .map(this::toResponse)
+                                .toList();
+        }
+
+        public List<GrantApplicationResponse> autoRouteUnassigned(Long districtId, String email, boolean admin) {
+                return verificationWorkflowService.autoRouteUnassigned(districtId, email, admin).stream()
+                                .map(this::toResponse)
+                                .toList();
+        }
+
+        @Transactional(readOnly = true)
         public Page<GrantApplicationResponse> getDisbursementEligibleApplications(
                         Pageable pageable) {
                 return applicationRepository
@@ -388,7 +501,8 @@ public class GrantApplicationService {
                 requireOwner(application, email);
                 boolean canUpload = application.getStatus() == GrantApplicationStatus.DRAFT
                                 || application.getStatus() == GrantApplicationStatus.NEEDS_CORRECTION
-                                || (application.getStatus() == GrantApplicationStatus.SUBMITTED
+                                || ((application.getStatus() == GrantApplicationStatus.SUBMITTED
+                                                || application.getStatus() == GrantApplicationStatus.READY_FOR_VERIFICATION)
                                                 && isWithdrawalAllowed(application));
                 if (!canUpload) {
                         throw new ResponseStatusException(
@@ -536,7 +650,8 @@ public class GrantApplicationService {
         }
 
         private boolean isWithdrawalAllowed(GrantApplication application) {
-                if (application.getStatus() != GrantApplicationStatus.SUBMITTED)
+                if (application.getStatus() != GrantApplicationStatus.SUBMITTED
+                                && application.getStatus() != GrantApplicationStatus.READY_FOR_VERIFICATION)
                         return false;
                 List<ApplicationVerification> history = verificationRepository
                                 .findByApplication_IdOrderByCreatedAtAsc(application.getId());
@@ -553,7 +668,7 @@ public class GrantApplicationService {
                                                 .contains(item.getAction()));
         }
 
-        private void recordStatusHistory(
+        private GrantApplicationStatusHistory recordStatusHistory(
                         Long applicationId,
                         GrantApplicationStatus fromStatus,
                         GrantApplicationStatus toStatus,
@@ -567,7 +682,7 @@ public class GrantApplicationService {
                 entry.setAction(action);
                 entry.setActor(actor);
                 entry.setRemarks(remarks == null || remarks.isBlank() ? null : remarks.trim());
-                statusHistoryRepository.save(entry);
+                return statusHistoryRepository.save(entry);
         }
 
         private User getUser(String email) {
@@ -663,13 +778,39 @@ public class GrantApplicationService {
                                                 application.getBeneficiary().getDateOfBirth(),
                                                 application.getBeneficiary().getAnnualIncome(),
                                                 application.getBeneficiary().getAddress(),
-                                                application.getBeneficiary().getState(),
-                                                application.getBeneficiary().getDistrict(),
-                                                application.getBeneficiary().getCategory()),
+                                                application.getState() != null
+                                                                ? application.getState().getName()
+                                                                : (application.getBeneficiary().getStateEntity() != null
+                                                                                ? application.getBeneficiary().getStateEntity().getName()
+                                                                                : application.getBeneficiary().getState()),
+                                                application.getDistrict() != null
+                                                                ? application.getDistrict().getName()
+                                                                : (application.getBeneficiary().getDistrictEntity() != null
+                                                                                ? application.getBeneficiary().getDistrictEntity().getName()
+                                                                                : application.getBeneficiary().getDistrict()),
+                                                application.getBeneficiary().getCategory(),
+                                                application.getState() != null
+                                                                ? application.getState().getId()
+                                                                : (application.getBeneficiary().getStateEntity() != null
+                                                                                ? application.getBeneficiary().getStateEntity().getId()
+                                                                                : null),
+                                                application.getDistrict() != null
+                                                                ? application.getDistrict().getId()
+                                                                : (application.getBeneficiary().getDistrictEntity() != null
+                                                                                ? application.getBeneficiary().getDistrictEntity().getId()
+                                                                                : null),
+                                                application.getDistrict() != null
+                                                                ? application.getDistrict().getCode()
+                                                                : (application.getBeneficiary().getDistrictEntity() != null
+                                                                                ? application.getBeneficiary().getDistrictEntity().getCode()
+                                                                                : null)),
                                 application.getEligibilityEvaluation() == null
                                                 ? null
                                                 : application.getEligibilityEvaluation().eligibilityThreshold(),
-                                buildDisbursementSummary(application));
+                                buildDisbursementSummary(application),
+                                application.getEligibilityAnswers() == null
+                                                ? List.of()
+                                                : List.copyOf(application.getEligibilityAnswers()));
         }
 
         private ApplicationDisbursementSummary buildDisbursementSummary(GrantApplication application) {

@@ -69,6 +69,21 @@ public class GrantApplicationController {
                 authentication.getName(), hasRole(authentication, "ROLE_ADMIN"));
     }
 
+    @GetMapping("/verification/unassigned")
+    public List<GrantApplicationResponse> getUnassignedVerificationQueue(
+            Authentication authentication) {
+        return applicationService.getUnassignedVerificationQueue(
+                authentication.getName(), hasRole(authentication, "ROLE_ADMIN"));
+    }
+
+    @PostMapping("/verification/auto-route-unassigned")
+    public List<GrantApplicationResponse> autoRouteUnassigned(
+            @RequestParam(required = false) Long districtId,
+            Authentication authentication) {
+        return applicationService.autoRouteUnassigned(
+                districtId, authentication.getName(), hasRole(authentication, "ROLE_ADMIN"));
+    }
+
     @GetMapping("/verification/history")
     public List<GrantApplicationResponse> getVerificationHistory(
             Authentication authentication) {

@@ -31,6 +31,14 @@ public class Beneficiary {
     @Column(name = "district", length = 100)
     private String district;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "state_id")
+    private State stateEntity;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "district_id")
+    private District districtEntity;
+
     @Column(name = "category", length = 50)
     private String category;
 
@@ -91,6 +99,22 @@ public class Beneficiary {
 
     public void setDistrict(String district) {
         this.district = district;
+    }
+
+    public State getStateEntity() {
+        return stateEntity;
+    }
+
+    public void setStateEntity(State stateEntity) {
+        this.stateEntity = stateEntity;
+    }
+
+    public District getDistrictEntity() {
+        return districtEntity;
+    }
+
+    public void setDistrictEntity(District districtEntity) {
+        this.districtEntity = districtEntity;
     }
 
     public String getCategory() {

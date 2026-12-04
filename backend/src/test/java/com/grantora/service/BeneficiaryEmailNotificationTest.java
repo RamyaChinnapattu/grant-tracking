@@ -91,7 +91,7 @@ class BeneficiaryEmailNotificationTest {
         verify(emailLogRepository, atLeastOnce()).save(captor.capture());
 
         BeneficiaryEmailLog saved = captor.getValue();
-        assertEquals(EmailDeliveryStatus.SENT, saved.getStatus());
+        assertEquals(EmailDeliveryStatus.SENT_TO_SMTP, saved.getStatus());
         assertEquals(BeneficiaryEmailType.APPLICATION_SUBMITTED, saved.getNotificationType());
         assertEquals("ramesh.kumar@example.com", saved.getRecipientEmail());
         assertEquals(55L, saved.getApplicationId());
@@ -109,7 +109,7 @@ class BeneficiaryEmailNotificationTest {
         verify(emailLogRepository, atLeastOnce()).save(captor.capture());
 
         BeneficiaryEmailLog saved = captor.getValue();
-        assertEquals(EmailDeliveryStatus.SENT, saved.getStatus());
+        assertEquals(EmailDeliveryStatus.SENT_TO_SMTP, saved.getStatus());
         assertEquals(BeneficiaryEmailType.CORRECTION_REQUIRED, saved.getNotificationType());
         assertTrue(saved.getSubject().contains("Corrections Requested"));
     }
@@ -125,9 +125,9 @@ class BeneficiaryEmailNotificationTest {
         verify(emailLogRepository, atLeastOnce()).save(captor.capture());
 
         BeneficiaryEmailLog saved = captor.getValue();
-        assertEquals(EmailDeliveryStatus.SENT, saved.getStatus());
+        assertEquals(EmailDeliveryStatus.SENT_TO_SMTP, saved.getStatus());
         assertEquals(BeneficiaryEmailType.STATUS_UPDATE, saved.getNotificationType());
-        assertTrue(saved.getSubject().contains("Field Verification Completed"));
+        assertTrue(saved.getSubject().contains("UNDER DISTRICT REVIEW"));
     }
 
     @Test
@@ -140,9 +140,9 @@ class BeneficiaryEmailNotificationTest {
         verify(emailLogRepository, atLeastOnce()).save(captor.capture());
 
         BeneficiaryEmailLog saved = captor.getValue();
-        assertEquals(EmailDeliveryStatus.SENT, saved.getStatus());
+        assertEquals(EmailDeliveryStatus.SENT_TO_SMTP, saved.getStatus());
         assertEquals(BeneficiaryEmailType.STATUS_UPDATE, saved.getNotificationType());
-        assertTrue(saved.getSubject().contains("District Review Completed"));
+        assertTrue(saved.getSubject().contains("UNDER FINANCE REVIEW"));
     }
 
     // 4. FINAL SANCTION / APPROVAL EMAIL TRIGGER
@@ -156,9 +156,10 @@ class BeneficiaryEmailNotificationTest {
         verify(emailLogRepository, atLeastOnce()).save(captor.capture());
 
         BeneficiaryEmailLog saved = captor.getValue();
-        assertEquals(EmailDeliveryStatus.SENT, saved.getStatus());
+        assertEquals(EmailDeliveryStatus.SENT_TO_SMTP, saved.getStatus());
         assertEquals(BeneficiaryEmailType.FINAL_DECISION, saved.getNotificationType());
-        assertTrue(saved.getSubject().contains("Grant Sanctioned"));
+        assertTrue(saved.getSubject().contains("Approved"));
+        assertTrue(saved.getPlainTextBody().contains("NOT that funds have already been transferred"));
     }
 
     // 5. FINAL REJECTION EMAIL TRIGGER
@@ -172,16 +173,17 @@ class BeneficiaryEmailNotificationTest {
         verify(emailLogRepository, atLeastOnce()).save(captor.capture());
 
         BeneficiaryEmailLog saved = captor.getValue();
-        assertEquals(EmailDeliveryStatus.SENT, saved.getStatus());
+        assertEquals(EmailDeliveryStatus.SENT_TO_SMTP, saved.getStatus());
         assertEquals(BeneficiaryEmailType.FINAL_DECISION, saved.getNotificationType());
-        assertTrue(saved.getSubject().contains("Application Decision Notification"));
+        assertTrue(saved.getSubject().contains("Decision"));
     }
 
     // 6. DISBURSEMENT RELEASED EMAIL TRIGGER
     @Test
-    @DisplayName("6. Disbursement Update Email Trigger - Installment released with UTR")
+    @DisplayName("6. Disbursement Update Email Trigger - Installment released with UTR and Plan ID")
     void testDisbursementReleasedEmailTrigger_Success() {
         DisbursementPlan plan = new DisbursementPlan();
+        ReflectionTestUtils.setField(plan, "id", 77L);
         plan.setApplication(application);
 
         DisbursementInstallment installment = new DisbursementInstallment();
@@ -201,9 +203,11 @@ class BeneficiaryEmailNotificationTest {
         verify(emailLogRepository, atLeastOnce()).save(captor.capture());
 
         BeneficiaryEmailLog saved = captor.getValue();
-        assertEquals(EmailDeliveryStatus.SENT, saved.getStatus());
+        assertEquals(EmailDeliveryStatus.SENT_TO_SMTP, saved.getStatus());
         assertEquals(BeneficiaryEmailType.DISBURSEMENT_COMPLIANCE, saved.getNotificationType());
-        assertTrue(saved.getSubject().contains("Installment #1 Disbursed"));
+        assertTrue(saved.getSubject().contains("Stage 1 Disbursement Released"));
+        assertTrue(saved.getPlainTextBody().contains("Plan #77"));
+        assertTrue(saved.getPlainTextBody().contains("PFMS-TXN-2026-99001"));
     }
 
     @Test
@@ -227,7 +231,7 @@ class BeneficiaryEmailNotificationTest {
         verify(emailLogRepository, atLeastOnce()).save(captor.capture());
 
         BeneficiaryEmailLog saved = captor.getValue();
-        assertEquals(EmailDeliveryStatus.SENT, saved.getStatus());
+        assertEquals(EmailDeliveryStatus.SENT_TO_SMTP, saved.getStatus());
         assertEquals(BeneficiaryEmailType.DISBURSEMENT_COMPLIANCE, saved.getNotificationType());
         assertTrue(saved.getSubject().contains("READY_FOR_DISBURSEMENT"));
     }
@@ -259,7 +263,7 @@ class BeneficiaryEmailNotificationTest {
         verify(emailLogRepository, atLeastOnce()).save(captor.capture());
 
         BeneficiaryEmailLog saved = captor.getValue();
-        assertEquals(EmailDeliveryStatus.SENT, saved.getStatus());
+        assertEquals(EmailDeliveryStatus.SENT_TO_SMTP, saved.getStatus());
         assertEquals(BeneficiaryEmailType.DISBURSEMENT_COMPLIANCE, saved.getNotificationType());
         assertTrue(saved.getSubject().contains("Reminder: Compliance Requirement Due"));
     }
@@ -289,7 +293,7 @@ class BeneficiaryEmailNotificationTest {
         verify(emailLogRepository, atLeastOnce()).save(captor.capture());
 
         BeneficiaryEmailLog saved = captor.getValue();
-        assertEquals(EmailDeliveryStatus.SENT, saved.getStatus());
+        assertEquals(EmailDeliveryStatus.SENT_TO_SMTP, saved.getStatus());
         assertEquals(BeneficiaryEmailType.DISBURSEMENT_COMPLIANCE, saved.getNotificationType());
         assertTrue(saved.getSubject().contains("Action Required: Compliance Evidence"));
     }
@@ -314,7 +318,7 @@ class BeneficiaryEmailNotificationTest {
 
     // 9. MISSING EMAIL CONFIGURATION SCENARIO
     @Test
-    @DisplayName("9. Missing Email Configuration Scenario - mailEnabled=false records PENDING and does not call SMTP")
+    @DisplayName("9. Missing Email Configuration Scenario - mailEnabled=false records QUEUED and does not call SMTP")
     void testMissingEmailConfigurationScenario() {
         ReflectionTestUtils.setField(emailService, "mailEnabled", false);
 
@@ -325,7 +329,67 @@ class BeneficiaryEmailNotificationTest {
         verify(emailLogRepository, atLeastOnce()).save(captor.capture());
 
         BeneficiaryEmailLog saved = captor.getValue();
-        assertEquals(EmailDeliveryStatus.PENDING, saved.getStatus());
+        assertEquals(EmailDeliveryStatus.QUEUED, saved.getStatus());
+    }
+
+    // 10. WELCOME EMAIL, INVALID RECIPIENT, CREDENTIAL VALIDATION & RETRY
+    @Test
+    @DisplayName("17. Welcome Email Trigger - sends multipart welcome email on registration without Beneficiary row")
+    void testWelcomeEmailTrigger_Success() {
+        emailService.sendWelcomeEmail(beneficiaryUser);
+
+        verify(mailSender, times(1)).send(any(MimeMessage.class));
+        ArgumentCaptor<BeneficiaryEmailLog> captor = ArgumentCaptor.forClass(BeneficiaryEmailLog.class);
+        verify(emailLogRepository, atLeastOnce()).save(captor.capture());
+
+        BeneficiaryEmailLog saved = captor.getValue();
+        assertEquals(EmailDeliveryStatus.SENT_TO_SMTP, saved.getStatus());
+        assertEquals(BeneficiaryEmailType.WELCOME, saved.getNotificationType());
+        assertEquals("ramesh.kumar@example.com", saved.getRecipientEmail());
+        assertTrue(saved.getPlainTextBody().contains("Welcome to Grantora"));
+        assertTrue(saved.getHtmlBody().contains("Welcome to Grantora"));
+    }
+
+    @Test
+    @DisplayName("18. Invalid recipient email marks log FAILED cleanly without hitting SMTP")
+    void testInvalidRecipientEmail_MarksFailedSafely() {
+        beneficiaryUser.setEmail("invalid-email-address");
+
+        assertDoesNotThrow(() -> emailService.sendWelcomeEmail(beneficiaryUser));
+
+        verify(mailSender, never()).send(any(MimeMessage.class));
+        ArgumentCaptor<BeneficiaryEmailLog> captor = ArgumentCaptor.forClass(BeneficiaryEmailLog.class);
+        verify(emailLogRepository, atLeastOnce()).save(captor.capture());
+        assertEquals(EmailDeliveryStatus.FAILED, captor.getValue().getStatus());
+        assertTrue(captor.getValue().getFailureReason().contains("Invalid recipient"));
+    }
+
+    @Test
+    @DisplayName("19. Missing SMTP credentials when smtpAuth=true marks log FAILED with actionable error and supports retry")
+    void testMissingSmtpCredentials_MarksFailedAndRetriesWhenFixed() {
+        ReflectionTestUtils.setField(emailService, "validateSmtpProperties", true);
+        ReflectionTestUtils.setField(emailService, "smtpHost", "smtp.gmail.com");
+        ReflectionTestUtils.setField(emailService, "smtpAuth", true);
+        ReflectionTestUtils.setField(emailService, "smtpUsername", "");
+        ReflectionTestUtils.setField(emailService, "smtpPassword", "");
+
+        emailService.sendApplicationSubmittedEmail(application);
+
+        verify(mailSender, never()).send(any(MimeMessage.class));
+        ArgumentCaptor<BeneficiaryEmailLog> captor = ArgumentCaptor.forClass(BeneficiaryEmailLog.class);
+        verify(emailLogRepository, atLeastOnce()).save(captor.capture());
+        BeneficiaryEmailLog failedLog = captor.getValue();
+        assertEquals(EmailDeliveryStatus.FAILED, failedLog.getStatus());
+        assertTrue(failedLog.getFailureReason().contains("GRANTORA_EMAIL"));
+
+        // Configure valid credentials and retry
+        when(emailLogRepository.findById(failedLog.getId())).thenReturn(java.util.Optional.of(failedLog));
+        ReflectionTestUtils.setField(emailService, "smtpUsername", "notifications@grantora.gov.in");
+        ReflectionTestUtils.setField(emailService, "smtpPassword", "app-secret");
+
+        var retried = emailService.retryEmail(failedLog.getId());
+        assertEquals("SENT_TO_SMTP", retried.status());
+        verify(mailSender, times(1)).send(any(MimeMessage.class));
     }
 
     // 10. EMAIL FAILURE DOES NOT BREAK APPLICATION WORKFLOW

@@ -99,6 +99,7 @@ function getStatusBadge(app) {
     case "WITHDRAWN":
       return <StatusBadge status="WITHDRAWN" label="Withdrawn" />;
     case "FIELD_VERIFICATION":
+    case "READY_FOR_VERIFICATION":
     case "SUBMITTED":
     case "UNDER_VERIFICATION":
       return <StatusBadge status="FIELD_VERIFICATION" label="Stage 1: Field Review" />;
@@ -185,6 +186,7 @@ function AdminDashboardHome() {
       applications.filter(
         (a) =>
           a.status === "FIELD_VERIFICATION" ||
+          a.status === "READY_FOR_VERIFICATION" ||
           a.status === "SUBMITTED" ||
           a.status === "UNDER_VERIFICATION"
       ),

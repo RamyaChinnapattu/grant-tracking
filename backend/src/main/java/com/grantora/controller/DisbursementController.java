@@ -1,10 +1,13 @@
 package com.grantora.controller;
 
 import com.grantora.dto.*;
+import com.grantora.entity.ApplicationDocument;
 import com.grantora.entity.DisbursementReminderConfig;
 import com.grantora.entity.MilestoneCompliance;
+import com.grantora.service.BatchDisbursementService;
 import com.grantora.service.DisbursementService;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -25,9 +28,15 @@ import java.util.Map;
 public class DisbursementController {
 
     private final DisbursementService disbursementService;
+    private BatchDisbursementService batchDisbursementService;
 
     public DisbursementController(DisbursementService disbursementService) {
         this.disbursementService = disbursementService;
+    }
+
+    @Autowired(required = false)
+    public void setBatchDisbursementService(BatchDisbursementService batchDisbursementService) {
+        this.batchDisbursementService = batchDisbursementService;
     }
 
     // ==========================================
@@ -53,6 +62,15 @@ public class DisbursementController {
     @PreAuthorize("hasRole('ADMIN')")
     public DisbursementPlanResponse deactivatePlan(@PathVariable Long id, Authentication authentication) {
         return disbursementService.deactivatePlan(id, authentication.getName());
+    }
+
+    @PutMapping("/plans/{id}/amend")
+    @PreAuthorize("hasRole('ADMIN')")
+    public DisbursementPlanResponse amendPlan(
+            @PathVariable Long id,
+            Authentication authentication,
+            @Valid @RequestBody AmendDisbursementPlanRequest request) {
+        return disbursementService.amendPlan(id, request, authentication.getName());
     }
 
     @GetMapping("/plans")
@@ -215,6 +233,116 @@ public class DisbursementController {
     @GetMapping("/regional-analytics")
     public List<RegionalAnalyticsResponse> getRegionalAnalytics() {
         return disbursementService.getRegionalAnalytics();
+    }
+
+    // ==========================================
+    // THREE-STAGE BATCH RELEASE & FINANCE DASHBOARD
+    // ==========================================
+
+    @GetMapping("/finance-dashboard")
+    @PreAuthorize("hasRole('ADMIN') or hasAuthority('LEVEL_FINANCE')")
+    public FinanceDashboardResponse getFinanceDashboard(Authentication authentication) {
+        return batchDisbursementService.getFinanceDashboard(authentication.getName());
+    }
+
+    @GetMapping("/batches")
+    @PreAuthorize("hasRole('ADMIN') or hasAuthority('LEVEL_FINANCE')")
+    public List<DisbursementBatchResponse> getBatches(Authentication authentication) {
+        return batchDisbursementService.getBatches(authentication.getName());
+    }
+
+    @GetMapping("/batches/{batchId}")
+    @PreAuthorize("hasRole('ADMIN') or hasAuthority('LEVEL_FINANCE')")
+    public DisbursementBatchResponse getBatchById(
+            @PathVariable Long batchId, Authentication authentication) {
+        return batchDisbursementService.getBatchById(batchId, authentication.getName());
+    }
+
+    @PostMapping("/batches")
+    @PreAuthorize("hasAuthority('LEVEL_FINANCE')")
+    public ResponseEntity<DisbursementBatchResponse> createBatch(
+            Authentication authentication,
+            @Valid @RequestBody CreateBatchReleaseRequest request) {
+        DisbursementBatchResponse response = batchDisbursementService.createBatch(request, authentication.getName());
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @PostMapping("/batches/{batchId}/submit")
+    @PreAuthorize("hasAuthority('LEVEL_FINANCE')")
+    public DisbursementBatchResponse submitBatch(
+            @PathVariable Long batchId,
+            Authentication authentication,
+            @RequestBody(required = false) BatchDecisionRequest request) {
+        return batchDisbursementService.submitBatchForConfirmation(batchId, request, authentication.getName());
+    }
+
+    @PostMapping("/batches/{batchId}/confirm")
+    @PreAuthorize("hasAuthority('LEVEL_FINANCE')")
+    public DisbursementBatchResponse confirmBatch(
+            @PathVariable Long batchId,
+            Authentication authentication,
+            @RequestBody(required = false) BatchDecisionRequest request) {
+        return batchDisbursementService.confirmBatchRelease(batchId, request, authentication.getName());
+    }
+
+    @PostMapping("/batches/{batchId}/hold")
+    @PreAuthorize("hasAuthority('LEVEL_FINANCE')")
+    public DisbursementBatchResponse holdBatch(
+            @PathVariable Long batchId,
+            Authentication authentication,
+            @RequestBody(required = false) BatchDecisionRequest request) {
+        return batchDisbursementService.putBatchOnHold(batchId, request, authentication.getName());
+    }
+
+    @PostMapping("/batches/{batchId}/resume")
+    @PreAuthorize("hasAuthority('LEVEL_FINANCE')")
+    public DisbursementBatchResponse resumeBatch(
+            @PathVariable Long batchId,
+            Authentication authentication,
+            @RequestBody(required = false) BatchDecisionRequest request) {
+        return batchDisbursementService.resumeBatch(batchId, request, authentication.getName());
+    }
+
+    @PostMapping("/batches/{batchId}/reject")
+    @PreAuthorize("hasAuthority('LEVEL_FINANCE')")
+    public DisbursementBatchResponse rejectBatch(
+            @PathVariable Long batchId,
+            Authentication authentication,
+            @RequestBody(required = false) BatchDecisionRequest request) {
+        return batchDisbursementService.rejectBatch(batchId, request, authentication.getName());
+    }
+
+    @GetMapping("/plans/{planId}/documents")
+    @PreAuthorize("hasRole('ADMIN') or hasAuthority('LEVEL_FINANCE')")
+    public List<DisbursementBatchResponse.SupportingDocumentSummary> getPlanDocuments(
+            @PathVariable Long planId, Authentication authentication) {
+        return batchDisbursementService.getPlanDocuments(planId, authentication.getName());
+    }
+
+    @GetMapping("/plans/{planId}/application-documents/{documentId}")
+    @PreAuthorize("hasRole('ADMIN') or hasAuthority('LEVEL_FINANCE')")
+    public ResponseEntity<byte[]> downloadPlanApplicationDocument(
+            @PathVariable Long planId,
+            @PathVariable Long documentId,
+            Authentication authentication) {
+        ApplicationDocument doc = batchDisbursementService.getApplicationDocumentForFinance(
+                planId, documentId, authentication.getName());
+        MediaType mediaType = MediaType.APPLICATION_OCTET_STREAM;
+        if (doc.getContentType() != null) {
+            try {
+                mediaType = MediaType.parseMediaType(doc.getContentType());
+            } catch (Exception ignored) {
+            }
+        }
+        ContentDisposition disposition = ContentDisposition.attachment()
+                .filename(doc.getFileName() != null ? doc.getFileName() : "application-document", StandardCharsets.UTF_8)
+                .build();
+        return ResponseEntity.ok()
+                .contentType(mediaType)
+                .contentLength(doc.getFileSize())
+                .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .body(doc.getContent());
     }
 
     private boolean hasRole(Authentication auth, String role) {

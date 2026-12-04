@@ -29,7 +29,57 @@ public record GrantApplicationResponse(
                 List<ApplicationDocumentResponse> documents,
                 BeneficiaryVerificationDetails beneficiaryDetails,
                 BigDecimal eligibilityThreshold,
-                ApplicationDisbursementSummary disbursementSummary) {
+                ApplicationDisbursementSummary disbursementSummary,
+                List<EligibilityAnswer> eligibilityAnswers) {
+
+        public GrantApplicationResponse(
+                        Long id,
+                        Long beneficiaryId,
+                        String beneficiaryName,
+                        Long schemeId,
+                        String schemeName,
+                        String applicationDetails,
+                        BigDecimal requestedAmount,
+                        GrantApplicationStatus status,
+                        LocalDateTime submittedAt,
+                        EligibilityEvaluationResult eligibilityEvaluation,
+                        String workflowStage,
+                        Long assignedOfficerId,
+                        String assignedOfficerName,
+                        String routingPriority,
+                        boolean escalated,
+                        List<VerificationHistoryResponse> verificationHistory,
+                        List<GrantApplicationStatusHistoryResponse> statusHistory,
+                        boolean withdrawalAllowed,
+                        List<ApplicationDocumentResponse> documents,
+                        BeneficiaryVerificationDetails beneficiaryDetails,
+                        BigDecimal eligibilityThreshold,
+                        ApplicationDisbursementSummary disbursementSummary) {
+                this(
+                                id,
+                                beneficiaryId,
+                                beneficiaryName,
+                                schemeId,
+                                schemeName,
+                                applicationDetails,
+                                requestedAmount,
+                                status,
+                                submittedAt,
+                                eligibilityEvaluation,
+                                workflowStage,
+                                assignedOfficerId,
+                                assignedOfficerName,
+                                routingPriority,
+                                escalated,
+                                verificationHistory,
+                                statusHistory,
+                                withdrawalAllowed,
+                                documents,
+                                beneficiaryDetails,
+                                eligibilityThreshold,
+                                disbursementSummary,
+                                List.of());
+        }
 
         public GrantApplicationResponse(
                         Long id,
@@ -75,6 +125,7 @@ public record GrantApplicationResponse(
                                 documents,
                                 beneficiaryDetails,
                                 eligibilityThreshold,
-                                null);
+                                null,
+                                List.of());
         }
 }

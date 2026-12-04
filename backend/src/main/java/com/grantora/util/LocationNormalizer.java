@@ -51,6 +51,19 @@ public final class LocationNormalizer {
     }
 
     /**
+     * Strips all whitespace and non-alphanumeric punctuation for resilient alias/typo matching.
+     */
+    public static String compactKey(String value) {
+        if (value == null) {
+            return "";
+        }
+        String ascii = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "")
+                .toLowerCase(Locale.ROOT);
+        return ascii.replaceAll("[^a-z0-9]", "");
+    }
+
+    /**
      * Normalizes a state name into a canonical lookup key, mapping known spacing variants.
      */
     public static String normalizeStateKey(String state) {

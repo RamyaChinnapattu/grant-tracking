@@ -4,6 +4,7 @@ import {
   createBeneficiary,
   updateMyBeneficiaryProfile,
 } from "../services/beneficiaryService";
+import { getDistrictsByState, getStates } from "../services/geoService";
 import { PageHeader } from "../components/ui/SaaSPrimitives";
 import "../styles/BeneficiaryManagement.css";
 
@@ -14,13 +15,19 @@ const initialForm = {
   dateOfBirth: "",
   annualIncome: "",
   address: "",
+  stateId: "",
+  districtId: "",
   state: "",
   district: "",
+  districtCode: "",
   category: "",
 };
 
 function BeneficiaryManagement() {
   const [form, setForm] = useState(initialForm);
+  const [states, setStates] = useState([]);
+  const [districts, setDistricts] = useState([]);
+  const [loadingDistricts, setLoadingDistricts] = useState(false);
   const [profileExists, setProfileExists] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -32,12 +39,61 @@ function BeneficiaryManagement() {
     loadProfile();
   }, []);
 
+  const loadDistrictOptions = async (stateId) => {
+    if (!stateId) {
+      setDistricts([]);
+      return [];
+    }
+    try {
+      setLoadingDistricts(true);
+      const res = await getDistrictsByState(stateId);
+      const list = Array.isArray(res.data) ? res.data : [];
+      setDistricts(list);
+      return list;
+    } catch {
+      setDistricts([]);
+      return [];
+    } finally {
+      setLoadingDistricts(false);
+    }
+  };
+
   const loadProfile = async () => {
     try {
       setLoading(true);
 
-      const response = await getMyBeneficiaryProfile();
-      const profile = response.data;
+      const [profileRes, statesRes] = await Promise.all([
+        getMyBeneficiaryProfile(),
+        getStates().catch(() => ({ data: [] })),
+      ]);
+      const profile = profileRes.data;
+      const stateList = Array.isArray(statesRes.data) ? statesRes.data : [];
+      setStates(stateList);
+
+      let resolvedStateId = profile.stateId ? String(profile.stateId) : "";
+      if (!resolvedStateId && profile.state) {
+        const matchedState = stateList.find(
+          (s) => s.name.toLowerCase() === profile.state.trim().toLowerCase()
+        );
+        if (matchedState) {
+          resolvedStateId = String(matchedState.id);
+        }
+      }
+
+      let resolvedDistrictId = profile.districtId ? String(profile.districtId) : "";
+      let resolvedDistrictCode = profile.districtCode || "";
+      if (resolvedStateId) {
+        const distList = await loadDistrictOptions(resolvedStateId);
+        if (!resolvedDistrictId && profile.district) {
+          const matchedDist = distList.find(
+            (d) => d.name.toLowerCase() === profile.district.trim().toLowerCase()
+          );
+          if (matchedDist) {
+            resolvedDistrictId = String(matchedDist.id);
+            resolvedDistrictCode = matchedDist.code;
+          }
+        }
+      }
 
       setForm({
         fullName: profile.fullName || "",
@@ -46,8 +102,11 @@ function BeneficiaryManagement() {
         dateOfBirth: profile.dateOfBirth || "",
         annualIncome: profile.annualIncome ?? "",
         address: profile.address || "",
+        stateId: resolvedStateId,
+        districtId: resolvedDistrictId,
         state: profile.state || "",
         district: profile.district || "",
+        districtCode: resolvedDistrictCode,
         category: profile.category || "",
       });
 
@@ -64,6 +123,37 @@ function BeneficiaryManagement() {
       );
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleStateChange = async (event) => {
+    const selectedStateId = event.target.value;
+    const selectedState = states.find((s) => String(s.id) === selectedStateId);
+    setForm((prev) => ({
+      ...prev,
+      stateId: selectedStateId,
+      state: selectedState ? selectedState.name : "",
+      districtId: "",
+      district: "",
+      districtCode: "",
+    }));
+    if (validationErrors.state || validationErrors.district) {
+      setValidationErrors((prev) => ({ ...prev, state: "", district: "" }));
+    }
+    await loadDistrictOptions(selectedStateId);
+  };
+
+  const handleDistrictChange = (event) => {
+    const selectedDistrictId = event.target.value;
+    const selectedDistrict = districts.find((d) => String(d.id) === selectedDistrictId);
+    setForm((prev) => ({
+      ...prev,
+      districtId: selectedDistrictId,
+      district: selectedDistrict ? selectedDistrict.name : "",
+      districtCode: selectedDistrict ? selectedDistrict.code : "",
+    }));
+    if (validationErrors.district) {
+      setValidationErrors((prev) => ({ ...prev, district: "" }));
     }
   };
 
@@ -110,11 +200,11 @@ function BeneficiaryManagement() {
       errors.address = "Address is required.";
     }
 
-    if (!form.state.trim()) {
+    if (!form.stateId) {
       errors.state = "State is required for officer assignment and jurisdiction.";
     }
 
-    if (!form.district.trim()) {
+    if (!form.districtId) {
       errors.district = "District is required for officer assignment and jurisdiction.";
     }
 
@@ -147,6 +237,8 @@ function BeneficiaryManagement() {
         dateOfBirth: form.dateOfBirth,
         annualIncome: Number(form.annualIncome),
         address: form.address.trim(),
+        stateId: Number(form.stateId),
+        districtId: Number(form.districtId),
         state: form.state.trim(),
         district: form.district.trim(),
         category: form.category,
@@ -164,8 +256,11 @@ function BeneficiaryManagement() {
         dateOfBirth: profile.dateOfBirth || "",
         annualIncome: profile.annualIncome ?? "",
         address: profile.address || "",
+        stateId: profile.stateId ? String(profile.stateId) : form.stateId,
+        districtId: profile.districtId ? String(profile.districtId) : form.districtId,
         state: profile.state || "",
         district: profile.district || "",
+        districtCode: profile.districtCode || form.districtCode,
         category: profile.category || "",
       });
 
@@ -392,17 +487,22 @@ function BeneficiaryManagement() {
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
           <div>
             <label style={styles.label}>
-              State <span style={{ color: "#b91c1c" }}>*</span>
+              State / Union Territory <span style={{ color: "#b91c1c" }}>*</span>
             </label>
-            <input
-              type="text"
-              name="state"
-              value={form.state}
-              onChange={handleChange}
+            <select
+              name="stateId"
+              value={form.stateId}
+              onChange={handleStateChange}
               style={validationErrors.state ? styles.inputError : styles.input}
               required
-              placeholder="e.g. Karnataka"
-            />
+            >
+              <option value="">Select State / Union Territory</option>
+              {states.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.code})
+                </option>
+              ))}
+            </select>
             {validationErrors.state && (
               <span style={styles.errorText}>{validationErrors.state}</span>
             )}
@@ -410,17 +510,43 @@ function BeneficiaryManagement() {
 
           <div>
             <label style={styles.label}>
-              District <span style={{ color: "#b91c1c" }}>*</span>
+              District <span style={{ color: "#b91c1c" }}>*</span>{" "}
+              {form.districtCode && (
+                <span
+                  style={{
+                    fontSize: "0.74rem",
+                    padding: "2px 6px",
+                    borderRadius: "4px",
+                    background: "var(--color-surface-low)",
+                    border: "1px solid var(--color-outline-variant)",
+                    marginLeft: "4px",
+                  }}
+                >
+                  {form.districtCode}
+                </span>
+              )}
             </label>
-            <input
-              type="text"
-              name="district"
-              value={form.district}
-              onChange={handleChange}
+            <select
+              name="districtId"
+              value={form.districtId}
+              onChange={handleDistrictChange}
+              disabled={!form.stateId || loadingDistricts}
               style={validationErrors.district ? styles.inputError : styles.input}
               required
-              placeholder="e.g. Bengaluru Urban"
-            />
+            >
+              <option value="">
+                {!form.stateId
+                  ? "Select a state first"
+                  : loadingDistricts
+                    ? "Loading districts..."
+                    : "Select District"}
+              </option>
+              {districts.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} ({d.code})
+                </option>
+              ))}
+            </select>
             {validationErrors.district && (
               <span style={styles.errorText}>{validationErrors.district}</span>
             )}

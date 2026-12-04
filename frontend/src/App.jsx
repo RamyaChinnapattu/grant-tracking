@@ -1,5 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import { dashboardHomePaths } from "./components/dashboardNavigation";
+import { getAuthenticatedSession, getDashboardHomePath } from "./utils/authSession";
 import BeneficiaryManagement from "./pages/BeneficiaryManagement";
 import BeneficiaryEligibility from "./pages/BeneficiaryEligibility";
 import DashboardHome from "./pages/DashboardHome";
@@ -22,16 +22,20 @@ import DashboardPlaceholder from "./pages/DashboardPlaceholder";
 import ProtectedRoute from "./components/ProtectedRoute";
 import VerificationWorkflow from "./pages/VerificationWorkflow";
 import WorkflowSettings from "./pages/WorkflowSettings";
+import DistrictMasterManagement from "./pages/DistrictMasterManagement";
 
 // Unified Consolidated Workspaces
 import AdminGrantManagement from "./pages/AdminGrantManagement";
+import AdminAnalytics from "./pages/AdminAnalytics";
 import OfficerReviewVerification from "./pages/OfficerReviewVerification";
 import BeneficiaryMyGrant from "./pages/BeneficiaryMyGrant";
+import FieldOfficerDashboard from "./pages/FieldOfficerDashboard";
+import DistrictOfficerDashboard from "./pages/DistrictOfficerDashboard";
+import FinanceOfficerDashboard from "./pages/FinanceOfficerDashboard";
 
 function getAuthenticatedHome() {
-  const token = localStorage.getItem("token");
-  const role = localStorage.getItem("role");
-  return token ? dashboardHomePaths[role] : null;
+  const session = getAuthenticatedSession();
+  return session ? getDashboardHomePath(session.role, session.officerLevel) : null;
 }
 
 function LandingRoute() {
@@ -89,6 +93,11 @@ function App() {
               handle={{ pageTitle: "Beneficiary & Officer Management" }}
             />
             <Route
+              path="/admin/districts"
+              element={<DistrictMasterManagement />}
+              handle={{ pageTitle: "District Master Management" }}
+            />
+            <Route
               path="/admin/applications"
               element={<GrantApplicationManagement />}
               handle={{ pageTitle: "Applications & Verification" }}
@@ -113,6 +122,11 @@ function App() {
               path="/admin/grant-management"
               element={<AdminGrantManagement />}
               handle={{ pageTitle: "Grant Management" }}
+            />
+            <Route
+              path="/admin/analytics"
+              element={<AdminAnalytics />}
+              handle={{ pageTitle: "Analytics" }}
             />
 
             {/* Backward-compatibility redirects for fragmented legacy admin routes */}
@@ -218,6 +232,27 @@ function App() {
 
         <Route element={<ProtectedRoute allowedRoles={["OFFICER"]} />}>
           <Route element={<DashboardLayout role="OFFICER" />}>
+            <Route element={<ProtectedRoute allowedRoles={["OFFICER"]} allowedOfficerLevels={["FIELD"]} />}>
+              <Route
+                path="/field-officer-dashboard"
+                element={<FieldOfficerDashboard />}
+                handle={{ pageTitle: "Field Officer Dashboard" }}
+              />
+            </Route>
+            <Route element={<ProtectedRoute allowedRoles={["OFFICER"]} allowedOfficerLevels={["DISTRICT"]} />}>
+              <Route
+                path="/district-officer-dashboard"
+                element={<DistrictOfficerDashboard />}
+                handle={{ pageTitle: "District Officer Dashboard" }}
+              />
+            </Route>
+            <Route element={<ProtectedRoute allowedRoles={["OFFICER"]} allowedOfficerLevels={["FINANCE"]} />}>
+              <Route
+                path="/finance-officer-dashboard"
+                element={<FinanceOfficerDashboard />}
+                handle={{ pageTitle: "Finance Officer Dashboard" }}
+              />
+            </Route>
             <Route
               path="/officer-dashboard"
               element={<DashboardHome role="OFFICER" />}

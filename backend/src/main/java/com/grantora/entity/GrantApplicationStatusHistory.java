@@ -16,11 +16,11 @@ public class GrantApplicationStatusHistory {
     private Long applicationId;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "from_status", length = 30)
+    @Column(name = "from_status", length = 40)
     private GrantApplicationStatus fromStatus;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "to_status", nullable = false, length = 30)
+    @Column(name = "to_status", nullable = false, length = 40)
     private GrantApplicationStatus toStatus;
 
     @Column(nullable = false, length = 40)

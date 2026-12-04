@@ -1,8 +1,9 @@
 package com.grantora.controller;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.grantora.dto.EligibilityAnswer;
 import com.grantora.dto.EligibilityEvaluationResult;
 import com.grantora.entity.Scheme;
@@ -70,7 +71,7 @@ public class SchemeController {
         List<EligibilityAnswer> answers = new ArrayList<>();
 
         if (requestBody != null && !requestBody.isNull() && !requestBody.isMissingNode()) {
-            ObjectMapper mapper = new ObjectMapper();
+            ObjectMapper mapper = JsonMapper.builder().build();
             if (requestBody.isArray()) {
                 try {
                     answers = mapper.convertValue(requestBody, new TypeReference<List<EligibilityAnswer>>() {

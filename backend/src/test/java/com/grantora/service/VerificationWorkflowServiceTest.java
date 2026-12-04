@@ -166,7 +166,7 @@ class VerificationWorkflowServiceTest {
         }
 
         @Test
-        void submissionAndCorrectionResubmissionKeepTheApplicationInSubmittedStatus() {
+        void submissionAndCorrectionResubmissionTransitionToReadyForVerification() {
                 when(userRepository.findByEmail("beneficiary@test.local"))
                                 .thenReturn(Optional.of(application.getBeneficiary().getUser()));
 
@@ -177,7 +177,7 @@ class VerificationWorkflowServiceTest {
 
                 workflow.submit(application, "beneficiary@test.local");
 
-                assertEquals(GrantApplicationStatus.SUBMITTED, application.getStatus());
+                assertEquals(GrantApplicationStatus.READY_FOR_VERIFICATION, application.getStatus());
                 assertEquals(VerificationStage.FIELD, application.getWorkflowStage());
                 assertEquals(fieldOfficer, application.getAssignedOfficer());
 
@@ -188,7 +188,7 @@ class VerificationWorkflowServiceTest {
 
                 workflow.submit(application, "beneficiary@test.local");
 
-                assertEquals(GrantApplicationStatus.SUBMITTED, application.getStatus());
+                assertEquals(GrantApplicationStatus.READY_FOR_VERIFICATION, application.getStatus());
                 assertEquals(VerificationStage.FIELD, application.getWorkflowStage());
                 assertEquals(fieldOfficer, application.getAssignedOfficer());
 

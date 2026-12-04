@@ -20,6 +20,7 @@ import "../styles/AdminDashboardHome.css";
 
 const REVIEW_STATUSES = [
   "SUBMITTED",
+  "READY_FOR_VERIFICATION",
   "UNDER_VERIFICATION",
   "FIELD_VERIFICATION",
   "DISTRICT_REVIEW",

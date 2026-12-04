@@ -473,6 +473,7 @@
 
 .mgmt-status-badge.status-completed,
 .mgmt-status-badge.status-disbursed,
+.mgmt-status-badge.status-released,
 .mgmt-status-badge.status-approved,
 .mgmt-status-badge.status-verified {
   background: #dcfce7;
@@ -488,6 +489,8 @@
 }
 
 .mgmt-status-badge.status-pending,
+.mgmt-status-badge.status-pending_confirmation,
+.mgmt-status-badge.status-on_hold,
 .mgmt-status-badge.status-submitted,
 .mgmt-status-badge.status-under_review {
   background: #fef3c7;

@@ -1,7 +1,8 @@
 package com.grantora.controller;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.grantora.dto.EligibilityAnswer;
 import com.grantora.dto.EligibilityEvaluationResult;
 import com.grantora.entity.Beneficiary;
@@ -69,7 +70,7 @@ class SchemeControllerEligibilityTest {
     private Scheme draftScheme;
     private Beneficiary beneficiary;
     private Beneficiary otherBeneficiary;
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = JsonMapper.builder().build();
 
     @BeforeEach
     void setUp() throws Exception {

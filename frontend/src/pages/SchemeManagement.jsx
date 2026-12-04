@@ -137,20 +137,30 @@ function toFormValues(scheme) {
     applicationStartDate: scheme.applicationStartDate || "",
     applicationEndDate: scheme.applicationEndDate || "",
     status: scheme.status || "DRAFT",
-    eligibilityQuestions: questions.map((question) => ({
-      id: question.id, // Preserved for existing questions
-      questionText: question.questionText || "",
-      questionType: question.questionType || "SINGLE_CHOICE",
-      required: question.required !== false,
-      maximumPoints:
-        question.maximumPoints == null ? "" : String(question.maximumPoints),
-      answerOptions: (question.answerOptions || []).map((option) => ({
-        value: option.value || "",
-        label: option.label || "",
-        points: option.points == null ? "" : String(option.points),
-        meetsEligibilityCondition: Boolean(option.meetsEligibilityCondition),
-      })),
-    })),
+    eligibilityQuestions: questions.map((question) => {
+      const optionMax = (question.answerOptions || [])
+        .map((opt) => Number(opt.points))
+        .filter((val) => !isNaN(val));
+      const resolvedMax =
+        question.maximumPoints != null
+          ? question.maximumPoints
+          : optionMax.length > 0
+            ? Math.max(...optionMax)
+            : null;
+      return {
+        id: question.id, // Preserved for existing questions
+        questionText: question.questionText || "",
+        questionType: question.questionType || "SINGLE_CHOICE",
+        required: question.required !== false,
+        maximumPoints: resolvedMax == null ? "" : String(resolvedMax),
+        answerOptions: (question.answerOptions || []).map((option) => ({
+          value: option.value || "",
+          label: option.label || "",
+          points: option.points == null ? "" : String(option.points),
+          meetsEligibilityCondition: Boolean(option.meetsEligibilityCondition),
+        })),
+      };
+    }),
   };
 }
 

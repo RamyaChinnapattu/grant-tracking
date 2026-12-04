@@ -1,5 +1,6 @@
 import {
   BadgeCheck,
+  BarChart3,
   Bell,
   CircleDollarSign,
   ClipboardList,
@@ -8,6 +9,7 @@ import {
   FilePlus2,
   FolderKanban,
   LayoutDashboard,
+  MapPin,
   Settings2,
   UserRound,
   UsersRound,
@@ -15,7 +17,7 @@ import {
 
 const officerNavByLevel = {
   FIELD: [
-    { label: "Dashboard", path: "/officer-dashboard", icon: LayoutDashboard, section: "Overview" },
+    { label: "Dashboard", path: "/field-officer-dashboard", icon: LayoutDashboard, section: "Overview" },
     {
       label: "My Applications",
       path: "/officer/applications",
@@ -44,7 +46,7 @@ const officerNavByLevel = {
     { label: "Profile", path: "/officer/profile", icon: UserRound, section: "Account" },
   ],
   DISTRICT: [
-    { label: "Dashboard", path: "/officer-dashboard", icon: LayoutDashboard, section: "Overview" },
+    { label: "Dashboard", path: "/district-officer-dashboard", icon: LayoutDashboard, section: "Overview" },
     {
       label: "District Review Queue",
       path: "/officer/applications",
@@ -73,7 +75,7 @@ const officerNavByLevel = {
     { label: "Profile", path: "/officer/profile", icon: UserRound, section: "Account" },
   ],
   FINANCE: [
-    { label: "Dashboard", path: "/officer-dashboard", icon: LayoutDashboard, section: "Overview" },
+    { label: "Dashboard", path: "/finance-officer-dashboard", icon: LayoutDashboard, section: "Overview" },
     {
       label: "Finance Review Queue",
       path: "/officer/applications",
@@ -87,7 +89,7 @@ const officerNavByLevel = {
       section: "Review & Verification",
     },
     {
-      label: "Simulated Payment Management",
+      label: "Three-Stage Batch Releases",
       path: "/officer/review-verification?tab=releases",
       icon: CircleDollarSign,
       section: "Grants & Finance",
@@ -114,6 +116,12 @@ export const dashboardNavigation = {
       section: "Programs & Users",
     },
     {
+      label: "District Master",
+      path: "/admin/districts",
+      icon: MapPin,
+      section: "Programs & Users",
+    },
+    {
       label: "Applications & Verification",
       path: "/admin/applications",
       icon: ClipboardList,
@@ -123,6 +131,12 @@ export const dashboardNavigation = {
       label: "Grant Management",
       path: "/admin/grant-management",
       icon: CircleDollarSign,
+      section: "Grants & Finance",
+    },
+    {
+      label: "Analytics",
+      path: "/admin/analytics",
+      icon: BarChart3,
       section: "Grants & Finance",
     },
     { label: "Audit Logs", path: "/admin/audit-logs", icon: FileClock, section: "Governance" },

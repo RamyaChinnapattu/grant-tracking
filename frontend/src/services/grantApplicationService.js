@@ -32,6 +32,14 @@ export const updateApplicationStatus = (id, status) =>
 export const getVerificationQueue = () =>
   api.get(`${API_URL}/verification/assigned`);
 
+export const getUnassignedVerificationQueue = () =>
+  api.get(`${API_URL}/verification/unassigned`);
+
+export const autoRouteUnassignedApplications = (districtId) =>
+  api.post(`${API_URL}/verification/auto-route-unassigned`, null, {
+    params: districtId ? { districtId } : {},
+  });
+
 export const getVerificationHistory = () =>
   api.get(`${API_URL}/verification/history`);
 

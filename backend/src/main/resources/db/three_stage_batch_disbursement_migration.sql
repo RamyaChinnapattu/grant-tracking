@@ -1,0 +1,4 @@
+-- Safe migration reference for three-stage batch disbursement & Finance Officer release workflow.
+-- Tables disbursement_release_batches, disbursement_batch_items, and disbursement_release_transactions
+-- are managed by JPA (ddl-auto=update) and DisbursementSchemaMigrationRunner widens enum columns safely.
+-- All existing disbursement_plans, disbursement_installments, and audit records are preserved.

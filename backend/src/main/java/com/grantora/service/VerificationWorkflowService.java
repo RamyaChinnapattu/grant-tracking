@@ -17,10 +17,13 @@ import org.springframework.web.server.ResponseStatusException;
 import com.grantora.dto.VerificationDecisionRequest;
 import com.grantora.entity.ApplicationVerification;
 import com.grantora.entity.Beneficiary;
+import com.grantora.entity.District;
+import com.grantora.entity.DistrictOfficerAssignment;
 import com.grantora.entity.GrantApplication;
 import com.grantora.entity.GrantApplicationStatus;
 import com.grantora.entity.Role;
 import com.grantora.entity.RoutingPriority;
+import com.grantora.entity.State;
 import com.grantora.entity.User;
 import com.grantora.entity.VerificationDecision;
 import com.grantora.entity.VerificationRoutingRule;
@@ -28,6 +31,7 @@ import com.grantora.entity.VerificationStage;
 import com.grantora.entity.WorkflowDeadlineConfig;
 import com.grantora.repository.ApplicationDocumentRepository;
 import com.grantora.repository.ApplicationVerificationRepository;
+import com.grantora.repository.DistrictOfficerAssignmentRepository;
 import com.grantora.repository.GrantApplicationRepository;
 import com.grantora.repository.UserRepository;
 import com.grantora.repository.VerificationRoutingRuleRepository;
@@ -39,6 +43,7 @@ public class VerificationWorkflowService {
 
     private static final List<GrantApplicationStatus> PENDING_REVIEW_STATUSES = List.of(
             GrantApplicationStatus.SUBMITTED,
+            GrantApplicationStatus.READY_FOR_VERIFICATION,
             GrantApplicationStatus.UNDER_VERIFICATION,
             GrantApplicationStatus.FIELD_VERIFICATION,
             GrantApplicationStatus.DISTRICT_REVIEW,
@@ -52,6 +57,7 @@ public class VerificationWorkflowService {
     private WorkflowDeadlineConfigRepository deadlineConfigs;
     private WorkflowAutomationService automationService;
     private BeneficiaryEmailService beneficiaryEmailService;
+    private DistrictOfficerAssignmentRepository districtOfficerAssignments;
 
     public VerificationWorkflowService(
             GrantApplicationRepository applicationRepository,
@@ -90,6 +96,11 @@ public class VerificationWorkflowService {
         this.beneficiaryEmailService = beneficiaryEmailService;
     }
 
+    @Autowired(required = false)
+    public void setDistrictOfficerAssignments(DistrictOfficerAssignmentRepository districtOfficerAssignments) {
+        this.districtOfficerAssignments = districtOfficerAssignments;
+    }
+
     private void notifyBeneficiary(GrantApplication application, String keySuffix, String message) {
         if (automationService != null && application != null && application.getBeneficiary() != null) {
             User user = application.getBeneficiary().getUser();
@@ -112,11 +123,6 @@ public class VerificationWorkflowService {
             User fieldOfficer = selectOfficer(
                     application, VerificationStage.FIELD, null);
 
-            if (fieldOfficer == null) {
-                throw conflict(
-                        "No active Field Officer is configured for the beneficiary's state and district. Please configure a matching officer before submitting.");
-            }
-
             application.setWorkflowStage(VerificationStage.FIELD);
             application.setAssignedOfficer(fieldOfficer);
 
@@ -124,7 +130,10 @@ public class VerificationWorkflowService {
                     rule == null ? RoutingPriority.NORMAL : rule.getPriority());
 
             application.setEscalated(false);
-            application.setStatus(GrantApplicationStatus.SUBMITTED);
+            application.setStatus(GrantApplicationStatus.READY_FOR_VERIFICATION);
+            if (application.getSubmittedAt() == null) {
+                application.setSubmittedAt(LocalDateTime.now());
+            }
 
             startTask(application, VerificationStage.FIELD);
 
@@ -139,16 +148,29 @@ public class VerificationWorkflowService {
                     application.getStatus(),
                     VerificationStage.FIELD);
 
-            record(
-                    application,
-                    VerificationStage.FIELD,
-                    "ASSIGNED",
-                    null,
-                    application.getAssignedOfficer(),
-                    "Automatically assigned based on beneficiary jurisdiction.",
-                    application.getStatus(),
-                    application.getStatus(),
-                    VerificationStage.FIELD);
+            if (fieldOfficer != null) {
+                record(
+                        application,
+                        VerificationStage.FIELD,
+                        "ASSIGNED",
+                        null,
+                        application.getAssignedOfficer(),
+                        "Automatically assigned based on beneficiary district.",
+                        application.getStatus(),
+                        application.getStatus(),
+                        VerificationStage.FIELD);
+            } else {
+                record(
+                        application,
+                        VerificationStage.FIELD,
+                        "UNASSIGNED_QUEUE",
+                        null,
+                        null,
+                        "No active Field Officer is assigned to this district. Queued in Admin unassigned queue.",
+                        application.getStatus(),
+                        application.getStatus(),
+                        VerificationStage.FIELD);
+            }
 
             GrantApplication saved = applicationRepository.save(application);
             String schemeName = (saved.getScheme() != null && saved.getScheme().getSchemeName() != null)
@@ -176,11 +198,6 @@ public class VerificationWorkflowService {
                         application.getWorkflowStage(),
                         null);
 
-                if (replacementOfficer == null) {
-                    throw conflict(
-                            "No active officer is configured for the current verification stage and beneficiary jurisdiction. Please configure a matching officer before resubmitting.");
-                }
-
                 application.setAssignedOfficer(replacementOfficer);
             }
 
@@ -190,7 +207,10 @@ public class VerificationWorkflowService {
                     rule == null ? RoutingPriority.NORMAL : rule.getPriority());
 
             application.setEscalated(false);
-            application.setStatus(GrantApplicationStatus.SUBMITTED);
+            application.setStatus(GrantApplicationStatus.READY_FOR_VERIFICATION);
+            if (application.getSubmittedAt() == null) {
+                application.setSubmittedAt(LocalDateTime.now());
+            }
 
             startTask(application, application.getWorkflowStage());
 
@@ -204,6 +224,19 @@ public class VerificationWorkflowService {
                     previousStatus,
                     application.getStatus(),
                     application.getWorkflowStage());
+
+            if (application.getAssignedOfficer() == null) {
+                record(
+                        application,
+                        application.getWorkflowStage(),
+                        "UNASSIGNED_QUEUE",
+                        null,
+                        null,
+                        "No active officer is assigned for this stage and district. Queued in Admin unassigned queue.",
+                        application.getStatus(),
+                        application.getStatus(),
+                        application.getWorkflowStage());
+            }
 
             GrantApplication saved = applicationRepository.save(application);
             notifyBeneficiary(
@@ -238,6 +271,60 @@ public class VerificationWorkflowService {
                         officer, application, application.getWorkflowStage()))
                 .sorted(queueOrder())
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<GrantApplication> getUnassignedQueue(String email, boolean admin) {
+        if (!admin) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN, "Admin access required.");
+        }
+        return applicationRepository.findAllByOrderByIdDesc().stream()
+                .filter(this::isAwaitingReview)
+                .filter(app -> app.getAssignedOfficer() == null
+                        || !isEligibleOfficer(app.getAssignedOfficer(), app, app.getWorkflowStage()))
+                .sorted(queueOrder())
+                .toList();
+    }
+
+    public List<GrantApplication> autoRouteUnassigned(Long districtId, String email, boolean admin) {
+        if (!admin) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN, "Admin access required.");
+        }
+        User actor = getUser(email);
+        List<GrantApplication> unassigned = getUnassignedQueue(email, true);
+        List<GrantApplication> routed = new java.util.ArrayList<>();
+
+        for (GrantApplication application : unassigned) {
+            if (districtId != null) {
+                Long appDistrictId = resolveTargetDistrictId(application);
+                if (!Objects.equals(districtId, appDistrictId)) {
+                    continue;
+                }
+            }
+            User matchedOfficer = selectOfficer(application, application.getWorkflowStage(), null);
+            if (matchedOfficer != null) {
+                GrantApplicationStatus currentStatus = application.getStatus();
+                application.setAssignedOfficer(matchedOfficer);
+                application.setEscalated(false);
+                if (application.getTaskAssignedAt() == null) {
+                    startTask(application, application.getWorkflowStage());
+                }
+                record(
+                        application,
+                        application.getWorkflowStage(),
+                        "ASSIGNED",
+                        actor,
+                        matchedOfficer,
+                        "Auto-routed from Admin unassigned queue based on district officer assignment.",
+                        currentStatus,
+                        currentStatus,
+                        application.getWorkflowStage());
+                routed.add(applicationRepository.save(application));
+            }
+        }
+        return routed;
     }
 
     @Transactional(readOnly = true)
@@ -395,7 +482,7 @@ public class VerificationWorkflowService {
             application.setAssignedOfficer(null);
         }
 
-        recordChecklist(
+        ApplicationVerification verificationEntry = recordChecklist(
                 application,
                 stage,
                 decision,
@@ -407,19 +494,34 @@ public class VerificationWorkflowService {
                 isFinalStatus(application.getStatus())
                         ? null
                         : application.getWorkflowStage());
+        Long transitionId = verificationEntry != null ? verificationEntry.getId() : null;
 
         if (assignedStage != null) {
-            record(
-                    application,
-                    assignedStage,
-                    "ASSIGNED",
-                    null,
-                    nextOfficer,
-                    "Automatically advanced to "
-                            + assignedStage.name().toLowerCase() + " review.",
-                    application.getStatus(),
-                    application.getStatus(),
-                    assignedStage);
+            if (nextOfficer != null) {
+                record(
+                        application,
+                        assignedStage,
+                        "ASSIGNED",
+                        null,
+                        nextOfficer,
+                        "Automatically advanced to "
+                                + assignedStage.name().toLowerCase() + " review.",
+                        application.getStatus(),
+                        application.getStatus(),
+                        assignedStage);
+            } else {
+                record(
+                        application,
+                        assignedStage,
+                        "UNASSIGNED_QUEUE",
+                        null,
+                        null,
+                        "Advanced to " + assignedStage.name().toLowerCase()
+                                + " review without a matching active officer; queued in Admin unassigned queue.",
+                        application.getStatus(),
+                        application.getStatus(),
+                        assignedStage);
+            }
         }
 
         GrantApplication saved = applicationRepository.save(application);
@@ -427,15 +529,15 @@ public class VerificationWorkflowService {
         if (decision == VerificationDecision.NEEDS_CORRECTION) {
             notifyBeneficiary(
                     saved,
-                    "correction:" + System.currentTimeMillis(),
+                    "correction:" + (transitionId != null ? transitionId : System.currentTimeMillis()),
                     "Action Required: Corrections requested on application #" + saved.getId() + ". Remarks: " + request.remarks());
             if (beneficiaryEmailService != null) {
-                beneficiaryEmailService.sendCorrectionRequiredEmail(saved, request.remarks());
+                beneficiaryEmailService.sendCorrectionRequiredEmail(saved, stage, transitionId, request.remarks());
             }
         } else if (decision == VerificationDecision.REJECTED) {
             notifyBeneficiary(
                     saved,
-                    "rejected:" + System.currentTimeMillis(),
+                    "rejected:" + (transitionId != null ? transitionId : System.currentTimeMillis()),
                     "Your grant application #" + saved.getId() + " was not approved. Remarks: " + request.remarks());
             if (beneficiaryEmailService != null) {
                 beneficiaryEmailService.sendFinalDecisionEmail(saved, false, null, request.remarks());
@@ -443,19 +545,21 @@ public class VerificationWorkflowService {
         } else if (stage == VerificationStage.FIELD) {
             notifyBeneficiary(
                     saved,
-                    "field_verified:" + System.currentTimeMillis(),
+                    "field_verified:" + (transitionId != null ? transitionId : System.currentTimeMillis()),
                     "Field verification completed for application #" + saved.getId() + ". It has advanced to District Review.");
             if (beneficiaryEmailService != null) {
-                beneficiaryEmailService.sendStatusUpdateEmail(saved, VerificationStage.FIELD,
+                beneficiaryEmailService.sendStatusUpdateEmail(saved, previousStatus, saved.getStatus(), VerificationStage.FIELD,
+                        transitionId,
                         "Field verification completed for application #" + saved.getId() + ". It has advanced to District Review.");
             }
         } else if (stage == VerificationStage.DISTRICT) {
             notifyBeneficiary(
                     saved,
-                    "district_verified:" + System.currentTimeMillis(),
+                    "district_verified:" + (transitionId != null ? transitionId : System.currentTimeMillis()),
                     "District review completed for application #" + saved.getId() + ". It has advanced to Finance Approval.");
             if (beneficiaryEmailService != null) {
-                beneficiaryEmailService.sendStatusUpdateEmail(saved, VerificationStage.DISTRICT,
+                beneficiaryEmailService.sendStatusUpdateEmail(saved, previousStatus, saved.getStatus(), VerificationStage.DISTRICT,
+                        transitionId,
                         "District review completed for application #" + saved.getId() + ". It has advanced to Finance Approval.");
             }
         } else if (stage == VerificationStage.FINANCE) {
@@ -575,13 +679,6 @@ public class VerificationWorkflowService {
             VerificationStage nextStage) {
 
         User nextOfficer = selectOfficer(application, nextStage, null);
-
-        if (nextOfficer == null) {
-            throw conflict(
-                    "No active "
-                            + nextStage.name()
-                            + " Officer is configured for the beneficiary's jurisdiction. The application cannot advance until a matching officer is configured.");
-        }
 
         application.setWorkflowStage(nextStage);
         application.setAssignedOfficer(nextOfficer);
@@ -711,18 +808,55 @@ public class VerificationWorkflowService {
             VerificationStage stage,
             User exclude) {
 
-        Beneficiary beneficiary = application.getBeneficiary();
+        Long targetDistrictId = resolveTargetDistrictId(application);
+        Long targetStateId = resolveTargetStateId(application);
+        String targetStateName = resolveTargetStateName(application);
+        String targetDistrictName = resolveTargetDistrictName(application);
 
-        List<User> allEligible = userRepository.findAll().stream()
-                .filter(user -> user.getRole() == Role.OFFICER)
-                .filter(user -> Boolean.TRUE.equals(user.getActive()))
-                .filter(user -> stage.name().equals(user.getOfficerLevel()))
-                .filter(user -> same(
-                        user.getJurisdictionState(), beneficiary.getState()))
-                .filter(user -> stage == VerificationStage.FINANCE
-                        || same(
-                                user.getJurisdictionDistrict(),
-                                beneficiary.getDistrict()))
+        java.util.LinkedHashMap<Long, User> eligibleById = new java.util.LinkedHashMap<>();
+
+        if (stage != VerificationStage.FINANCE
+                && districtOfficerAssignments != null
+                && targetDistrictId != null) {
+            for (DistrictOfficerAssignment assignment : districtOfficerAssignments
+                    .findActiveByDistrictIdAndLevel(targetDistrictId, stage.name())) {
+                User assigned = assignment.getOfficer();
+                if (assigned != null
+                        && assigned.getRole() == Role.OFFICER
+                        && Boolean.TRUE.equals(assigned.getActive())
+                        && stage.name().equals(assigned.getOfficerLevel())) {
+                    eligibleById.put(assigned.getId(), assigned);
+                }
+            }
+        }
+
+        for (User user : userRepository.findAll()) {
+            if (user.getRole() != Role.OFFICER
+                    || !Boolean.TRUE.equals(user.getActive())
+                    || !stage.name().equals(user.getOfficerLevel())) {
+                continue;
+            }
+            if (stage == VerificationStage.FINANCE) {
+                boolean matchesState = (targetStateId != null
+                        && user.getJurisdictionStateEntity() != null
+                        && Objects.equals(targetStateId, user.getJurisdictionStateEntity().getId()))
+                        || same(user.getJurisdictionState(), targetStateName);
+                if (matchesState) {
+                    eligibleById.putIfAbsent(user.getId(), user);
+                }
+            } else {
+                boolean matchesDistrictById = targetDistrictId != null
+                        && user.getJurisdictionDistrictEntity() != null
+                        && Objects.equals(targetDistrictId, user.getJurisdictionDistrictEntity().getId());
+                boolean matchesDistrictByName = same(user.getJurisdictionState(), targetStateName)
+                        && same(user.getJurisdictionDistrict(), targetDistrictName);
+                if (matchesDistrictById || matchesDistrictByName) {
+                    eligibleById.putIfAbsent(user.getId(), user);
+                }
+            }
+        }
+
+        List<User> allEligible = eligibleById.values().stream()
                 .sorted(Comparator.comparing(User::getId))
                 .toList();
 
@@ -762,14 +896,96 @@ public class VerificationWorkflowService {
             return false;
         }
 
-        Beneficiary beneficiary = application.getBeneficiary();
+        Long targetDistrictId = resolveTargetDistrictId(application);
+        Long targetStateId = resolveTargetStateId(application);
+        String targetStateName = resolveTargetStateName(application);
+        String targetDistrictName = resolveTargetDistrictName(application);
 
-        return same(
-                user.getJurisdictionState(), beneficiary.getState())
-                && (stage == VerificationStage.FINANCE
-                        || same(
-                                user.getJurisdictionDistrict(),
-                                beneficiary.getDistrict()));
+        if (stage == VerificationStage.FINANCE) {
+            if (targetStateId != null
+                    && user.getJurisdictionStateEntity() != null
+                    && Objects.equals(targetStateId, user.getJurisdictionStateEntity().getId())) {
+                return true;
+            }
+            return same(user.getJurisdictionState(), targetStateName);
+        }
+
+        if (targetDistrictId != null) {
+            if (districtOfficerAssignments != null
+                    && user.getId() != null
+                    && districtOfficerAssignments.existsByDistrict_IdAndOfficer_IdAndOfficerLevelAndActiveTrue(
+                            targetDistrictId, user.getId(), stage.name())) {
+                return true;
+            }
+            if (user.getJurisdictionDistrictEntity() != null
+                    && Objects.equals(targetDistrictId, user.getJurisdictionDistrictEntity().getId())) {
+                return true;
+            }
+        }
+
+        return same(user.getJurisdictionState(), targetStateName)
+                && same(user.getJurisdictionDistrict(), targetDistrictName);
+    }
+
+    private Long resolveTargetDistrictId(GrantApplication application) {
+        if (application == null) {
+            return null;
+        }
+        if (application.getDistrict() != null) {
+            return application.getDistrict().getId();
+        }
+        Beneficiary b = application.getBeneficiary();
+        return b != null && b.getDistrictEntity() != null ? b.getDistrictEntity().getId() : null;
+    }
+
+    private Long resolveTargetStateId(GrantApplication application) {
+        if (application == null) {
+            return null;
+        }
+        if (application.getState() != null) {
+            return application.getState().getId();
+        }
+        if (application.getDistrict() != null && application.getDistrict().getState() != null) {
+            return application.getDistrict().getState().getId();
+        }
+        Beneficiary b = application.getBeneficiary();
+        if (b != null) {
+            if (b.getStateEntity() != null) {
+                return b.getStateEntity().getId();
+            }
+            if (b.getDistrictEntity() != null && b.getDistrictEntity().getState() != null) {
+                return b.getDistrictEntity().getState().getId();
+            }
+        }
+        return null;
+    }
+
+    private String resolveTargetStateName(GrantApplication application) {
+        if (application == null) {
+            return null;
+        }
+        if (application.getState() != null) {
+            return application.getState().getName();
+        }
+        Beneficiary b = application.getBeneficiary();
+        if (b == null) {
+            return null;
+        }
+        return b.getStateEntity() != null ? b.getStateEntity().getName() : b.getState();
+    }
+
+    private String resolveTargetDistrictName(GrantApplication application) {
+        if (application == null) {
+            return null;
+        }
+        if (application.getDistrict() != null) {
+            return application.getDistrict().getName();
+        }
+        Beneficiary b = application.getBeneficiary();
+        if (b == null) {
+            return null;
+        }
+        return b.getDistrictEntity() != null ? b.getDistrictEntity().getName() : b.getDistrict();
     }
 
     private boolean isEligibleOfficer(
@@ -838,7 +1054,7 @@ public class VerificationWorkflowService {
         historyRepository.save(entry);
     }
 
-    private void recordChecklist(
+    private ApplicationVerification recordChecklist(
             GrantApplication application,
             VerificationStage stage,
             VerificationDecision decision,
@@ -871,7 +1087,7 @@ public class VerificationWorkflowService {
         entry.setApplicationDetailsVerified(
                 request.applicationDetailsVerified());
 
-        historyRepository.save(entry);
+        return historyRepository.save(entry);
     }
 
     private boolean isAwaitingReview(GrantApplication application) {
@@ -882,6 +1098,7 @@ public class VerificationWorkflowService {
         }
 
         return application.getStatus() == GrantApplicationStatus.SUBMITTED
+                || application.getStatus() == GrantApplicationStatus.READY_FOR_VERIFICATION
                 || application.getStatus() == GrantApplicationStatus.UNDER_VERIFICATION
                 || application.getStatus() == statusFor(application.getWorkflowStage());
     }

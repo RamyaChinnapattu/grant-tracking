@@ -1,17 +1,44 @@
 import axios from "axios";
+import { clearAuthSession, parseJwtPayload } from "../utils/authSession";
+
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL || "http://localhost:8080/api";
+
+const PUBLIC_AUTH_PATHS = ["/auth/login", "/auth/register"];
+const PUBLIC_GEO_PATHS = ["/geo/states"];
 
 const api = axios.create({
-  baseURL: "http://localhost:8080/api",
+  baseURL: API_BASE_URL,
   headers: {
     "Content-Type": "application/json",
   },
 });
 
-api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("token");
+function isPublicAuthRequest(url = "") {
+  return PUBLIC_AUTH_PATHS.some((path) => url.includes(path));
+}
 
+function isPublicGeoRequest(url = "") {
+  return PUBLIC_GEO_PATHS.some((path) => url.includes(path));
+}
+
+api.interceptors.request.use((config) => {
+  const url = config.url || "";
+  if (isPublicAuthRequest(url) || isPublicGeoRequest(url)) {
+    if (config.headers && "Authorization" in config.headers) {
+      delete config.headers.Authorization;
+    }
+    return config;
+  }
+
+  const token = localStorage.getItem("token");
   if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+    const payload = parseJwtPayload(token);
+    if (!payload) {
+      clearAuthSession();
+    } else {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
   }
 
   return config;
@@ -20,7 +47,10 @@ api.interceptors.request.use((config) => {
 let isRedirecting = false;
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    isRedirecting = false;
+    return response;
+  },
   (error) => {
     const status = error.response?.status;
     const currentPath = window.location.pathname;
@@ -28,17 +58,12 @@ api.interceptors.response.use(
     // Handle genuine HTTP 401 Unauthorized for expired or invalidated tokens
     if (status === 401) {
       const url = error.config?.url || "";
-      const isAuthEndpoint =
-        url.includes("/auth/login") ||
-        url.includes("/auth/register");
       const isPublicAuthPage =
         currentPath === "/login" || currentPath === "/register";
 
-      if (!isAuthEndpoint && !isPublicAuthPage && !isRedirecting) {
+      if (!isPublicAuthRequest(url) && !isPublicAuthPage && !isRedirecting) {
         isRedirecting = true;
-        localStorage.removeItem("token");
-        localStorage.removeItem("role");
-        localStorage.removeItem("fullName");
+        clearAuthSession();
         window.location.href = "/login";
       }
     }

@@ -126,4 +126,38 @@ class GlobalExceptionHandlerTest {
         assertFalse(response.getBody().message().contains("SQL"));
         assertFalse(response.getBody().message().contains("sensitive_db_table"));
     }
+
+    @Test
+    void handleDataIntegrityViolation_distinguishesParentDeleteFromChildOrDuplicateErrors() {
+        var parentDeleteEx = new org.springframework.dao.DataIntegrityViolationException(
+                "could not execute statement",
+                new RuntimeException("Cannot delete or update a parent row: a foreign key constraint fails"));
+        var parentDeleteResponse = handler.handleDataIntegrityViolation(parentDeleteEx, request);
+        assertEquals(409, parentDeleteResponse.getStatusCode().value());
+        assertTrue(parentDeleteResponse.getBody().message().contains("referenced by existing data"));
+
+        var childInsertEx = new org.springframework.dao.DataIntegrityViolationException(
+                "could not execute statement",
+                new RuntimeException("Cannot add or update a child row: a foreign key constraint fails (`grantora_db`.`application_documents`)"));
+        var childInsertResponse = handler.handleDataIntegrityViolation(childInsertEx, request);
+        assertEquals(409, childInsertResponse.getStatusCode().value());
+        assertEquals("Cannot save this record because one of its referenced parent records does not exist or is invalid.",
+                childInsertResponse.getBody().message());
+
+        var duplicateEx = new org.springframework.dao.DataIntegrityViolationException(
+                "could not execute statement",
+                new RuntimeException("Duplicate entry '8-1' for key 'uk_application_beneficiary_scheme'"));
+        var duplicateResponse = handler.handleDataIntegrityViolation(duplicateEx, request);
+        assertEquals(409, duplicateResponse.getStatusCode().value());
+        assertEquals("A conflicting record with these details already exists.",
+                duplicateResponse.getBody().message());
+
+        var notNullEx = new org.springframework.dao.DataIntegrityViolationException(
+                "could not execute statement",
+                new RuntimeException("Field 'document_name' doesn't have a default value"));
+        var notNullResponse = handler.handleDataIntegrityViolation(notNullEx, request);
+        assertEquals(409, notNullResponse.getStatusCode().value());
+        assertEquals("Required database fields are missing or incomplete for this operation.",
+                notNullResponse.getBody().message());
+    }
 }

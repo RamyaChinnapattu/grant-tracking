@@ -26,6 +26,11 @@ public class RegisterRequest {
 
     private String role;
 
+    private Long stateId;
+    private Long districtId;
+    private String state;
+    private String district;
+
     public RegisterRequest() {}
 
     public RegisterRequest(String fullName, String email, String password, String phone) {
@@ -73,5 +78,37 @@ public class RegisterRequest {
 
     public void setRole(String role) {
         this.role = role;
+    }
+
+    public Long getStateId() {
+        return stateId;
+    }
+
+    public void setStateId(Long stateId) {
+        this.stateId = stateId;
+    }
+
+    public Long getDistrictId() {
+        return districtId;
+    }
+
+    public void setDistrictId(Long districtId) {
+        this.districtId = districtId;
+    }
+
+    public String getState() {
+        return state;
+    }
+
+    public void setState(String state) {
+        this.state = state;
+    }
+
+    public String getDistrict() {
+        return district;
+    }
+
+    public void setDistrict(String district) {
+        this.district = district;
     }
 }

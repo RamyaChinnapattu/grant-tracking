@@ -34,7 +34,7 @@ public class GrantApplication {
     private BigDecimal requestedAmount;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 20)
+    @Column(nullable = false, length = 40)
     private GrantApplicationStatus status = GrantApplicationStatus.DRAFT;
 
     @Column(name = "submitted_at")
@@ -55,6 +55,14 @@ public class GrantApplication {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "assigned_officer_id")
     private User assignedOfficer;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "state_id")
+    private State state;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "district_id")
+    private District district;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "routing_priority", length = 20)
@@ -156,6 +164,22 @@ public class GrantApplication {
 
     public void setAssignedOfficer(User assignedOfficer) {
         this.assignedOfficer = assignedOfficer;
+    }
+
+    public State getState() {
+        return state;
+    }
+
+    public void setState(State state) {
+        this.state = state;
+    }
+
+    public District getDistrict() {
+        return district;
+    }
+
+    public void setDistrict(District district) {
+        this.district = district;
     }
 
     public RoutingPriority getRoutingPriority() {

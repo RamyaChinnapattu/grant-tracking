@@ -54,19 +54,26 @@ public class SecurityConfig {
                         SessionCreationPolicy.STATELESS))
 
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.GET, "/").permitAll()
+                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/", "/api/health").permitAll()
                         .requestMatchers(
                                 "/api/auth/**",
                                 "/error")
                         .permitAll()
 
                         .requestMatchers(HttpMethod.GET, "/api/schemes", "/api/schemes/*").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/geo/states", "/api/geo/states/*/districts").permitAll()
+                        .requestMatchers("/api/geo/admin/**").hasRole("ADMIN")
 
                         .requestMatchers("/api/users/**").hasRole("ADMIN")
                         .requestMatchers("/api/audit/**").hasRole("ADMIN")
+                        .requestMatchers("/api/admin/email-notifications/**").hasRole("ADMIN")
+                        .requestMatchers("/api/admin/analytics/**").hasRole("ADMIN")
 
                         .requestMatchers("/api/applications/me").hasRole("BENEFICIARY")
                         .requestMatchers("/api/applications/admin").hasRole("ADMIN")
+                        .requestMatchers("/api/applications/verification/unassigned",
+                                "/api/applications/verification/auto-route-unassigned").hasRole("ADMIN")
                         .requestMatchers("/api/applications/disbursement/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/applications/*/submit")
                         .hasRole("BENEFICIARY")
@@ -136,9 +143,13 @@ public class SecurityConfig {
                         .requestMatchers("/api/utilization/**").authenticated()
 
                         .requestMatchers(HttpMethod.POST, "/api/disbursements/plans").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/api/disbursements/plans/*/amend").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/disbursements/milestones/*/compliance").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/disbursements/plans/*/deactivate").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/disbursements/plans/mine").hasRole("BENEFICIARY")
+                        .requestMatchers(HttpMethod.GET, "/api/disbursements/finance-dashboard").hasAnyAuthority("ROLE_ADMIN", "LEVEL_FINANCE")
+                        .requestMatchers(HttpMethod.GET, "/api/disbursements/batches/**").hasAnyAuthority("ROLE_ADMIN", "LEVEL_FINANCE")
+                        .requestMatchers(HttpMethod.POST, "/api/disbursements/batches/**").hasAuthority("LEVEL_FINANCE")
                         .requestMatchers(HttpMethod.GET, "/api/disbursements/plans/**").hasAnyAuthority("ROLE_ADMIN", "LEVEL_FINANCE")
                         .requestMatchers(HttpMethod.GET, "/api/disbursements/compliance/*/document").hasAnyRole("ADMIN", "OFFICER", "BENEFICIARY")
                         .requestMatchers(HttpMethod.GET, "/api/disbursements/compliances", "/api/disbursements/milestones", "/api/disbursements/milestones/*/compliances").hasAnyAuthority("ROLE_ADMIN", "LEVEL_FINANCE")
@@ -166,14 +177,14 @@ public class SecurityConfig {
 
         CorsConfiguration configuration = new CorsConfiguration();
 
-        configuration.setAllowedOrigins(
-                List.of("http://localhost:5173"));
+        configuration.setAllowedOriginPatterns(
+                List.of("http://localhost:*", "http://127.0.0.1:*"));
 
         configuration.setAllowedMethods(
                 List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
 
         configuration.setAllowedHeaders(
-                List.of("Authorization", "Content-Type"));
+                List.of("Authorization", "Content-Type", "Accept", "Origin", "X-Requested-With"));
 
         configuration.setAllowCredentials(true);
 

@@ -38,6 +38,8 @@ public class DisbursementService {
     private final WorkflowAutomationService workflowAutomationService;
     private GrantUtilizationRepository utilizationRepository;
     private BeneficiaryEmailService beneficiaryEmailService;
+    private BatchDisbursementService batchDisbursementService;
+    private DisbursementBatchItemRepository batchItemRepository;
 
     @Autowired(required = false)
     public void setUtilizationRepository(GrantUtilizationRepository utilizationRepository) {
@@ -47,6 +49,16 @@ public class DisbursementService {
     @Autowired(required = false)
     public void setBeneficiaryEmailService(BeneficiaryEmailService beneficiaryEmailService) {
         this.beneficiaryEmailService = beneficiaryEmailService;
+    }
+
+    @Autowired(required = false)
+    public void setBatchDisbursementService(BatchDisbursementService batchDisbursementService) {
+        this.batchDisbursementService = batchDisbursementService;
+    }
+
+    @Autowired(required = false)
+    public void setBatchItemRepository(DisbursementBatchItemRepository batchItemRepository) {
+        this.batchItemRepository = batchItemRepository;
     }
 
     public DisbursementService(
@@ -454,6 +466,187 @@ public class DisbursementService {
         return toPlanResponse(planRepository.save(plan));
     }
 
+    public DisbursementPlanResponse amendPlan(
+            Long id, AmendDisbursementPlanRequest request, String adminEmail) {
+        User admin = getUser(adminEmail);
+        if (admin.getRole() != Role.ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Only administrators can amend an approved disbursement plan.");
+        }
+        DisbursementPlan plan = planRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Disbursement plan not found."));
+        if (plan.getPlanStatus() != DisbursementPlanStatus.ACTIVE) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Only ACTIVE disbursement plans can be amended (current status: " + plan.getPlanStatus() + ").");
+        }
+        if (batchItemRepository != null
+                && batchItemRepository.existsByPlan_IdAndItemStatus(id, BatchReleaseStatus.PENDING_CONFIRMATION)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Cannot amend plan while a stage batch is PENDING_CONFIRMATION. Hold or reject the pending batch first.");
+        }
+        String reason = request.amendmentReason() != null ? request.amendmentReason().trim() : "";
+        if (reason.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Amendment reason is required.");
+        }
+
+        BigDecimal approvedAmount = plan.getTotalApprovedAmount();
+        List<DisbursementInstallment> existingList = plan.getInstallments() == null
+                ? Collections.emptyList()
+                : plan.getInstallments();
+        Map<Integer, DisbursementInstallment> existingByNumber = existingList.stream()
+                .filter(i -> i.getInstallmentNumber() != null)
+                .collect(Collectors.toMap(DisbursementInstallment::getInstallmentNumber, i -> i));
+
+        Set<Integer> incomingSeqs = new HashSet<>();
+        boolean hasPct = false;
+        boolean hasFixed = false;
+        BigDecimal sumPct = BigDecimal.ZERO;
+        for (InstallmentRequest reqInst : request.installments()) {
+            if (reqInst.installmentNumber() == null || reqInst.installmentNumber() < 1
+                    || !incomingSeqs.add(reqInst.installmentNumber())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Installment sequence numbers must be positive and unique.");
+            }
+            if (reqInst.title() == null || reqInst.title().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Stage title is required.");
+            }
+            if (reqInst.percentage() != null) {
+                hasPct = true;
+                sumPct = sumPct.add(reqInst.percentage());
+            } else {
+                hasFixed = true;
+            }
+        }
+        int totalStages = request.installments().size();
+        for (int seq = 1; seq <= totalStages; seq++) {
+            if (!incomingSeqs.contains(seq)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Stage numbers must be consecutive starting from 1 to " + totalStages + ".");
+            }
+        }
+        if (hasPct && hasFixed) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "All stages must use the same allocation mode (percentage or fixed).");
+        }
+        if (hasPct && sumPct.compareTo(BigDecimal.valueOf(100)) != 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Percentage allocations across all stages must total 100%.");
+        }
+
+        // Cannot remove or alter already-DISBURSED stages
+        for (DisbursementInstallment existing : existingList) {
+            if (existing.getStatus() == InstallmentStatus.DISBURSED) {
+                InstallmentRequest matching = request.installments().stream()
+                        .filter(r -> Objects.equals(r.installmentNumber(), existing.getInstallmentNumber()))
+                        .findFirst()
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                                "Released Stage " + existing.getInstallmentNumber() + " cannot be removed."));
+                if (matching.percentage() == null && matching.amount() != null
+                        && matching.amount().compareTo(existing.getAmount()) != 0) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "Released Stage " + existing.getInstallmentNumber() + " amount cannot be modified.");
+                }
+                if (matching.percentage() != null && matching.percentage().compareTo(existing.getPercentage()) != 0) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "Released Stage " + existing.getInstallmentNumber() + " percentage cannot be modified.");
+                }
+            }
+        }
+
+        BigDecimal totalScheduled = BigDecimal.ZERO;
+        BigDecimal runningPctAmount = BigDecimal.ZERO;
+        int maxSeq = totalStages;
+        List<InstallmentRequest> sortedIncoming = request.installments().stream()
+                .sorted(Comparator.comparing(InstallmentRequest::installmentNumber))
+                .toList();
+
+        StringBuilder changeLog = new StringBuilder();
+        for (InstallmentRequest item : sortedIncoming) {
+            DisbursementInstallment existing = existingByNumber.get(item.installmentNumber());
+            BigDecimal computedAmount;
+            BigDecimal computedPct;
+
+            if (existing != null && existing.getStatus() == InstallmentStatus.DISBURSED) {
+                computedAmount = existing.getAmount();
+                computedPct = existing.getPercentage();
+                runningPctAmount = runningPctAmount.add(computedAmount);
+            } else if (hasPct) {
+                if (item.percentage().compareTo(BigDecimal.ZERO) <= 0 || item.percentage().compareTo(BigDecimal.valueOf(100)) > 0) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Stage percentage must be between 0 and 100.");
+                }
+                computedPct = item.percentage();
+                computedAmount = item.installmentNumber() == maxSeq
+                        ? approvedAmount.subtract(runningPctAmount)
+                        : approvedAmount.multiply(computedPct).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+                runningPctAmount = runningPctAmount.add(computedAmount);
+            } else {
+                if (item.amount() == null || item.amount().compareTo(BigDecimal.ZERO) <= 0) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Stage amount must be positive.");
+                }
+                computedAmount = item.amount();
+                computedPct = computedAmount.multiply(BigDecimal.valueOf(100))
+                        .divide(approvedAmount, 2, RoundingMode.HALF_UP);
+            }
+
+            if (computedAmount.compareTo(BigDecimal.ZERO) <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Stage " + item.installmentNumber() + " computed amount must be greater than zero.");
+            }
+            totalScheduled = totalScheduled.add(computedAmount);
+
+            if (existing != null && existing.getStatus() != InstallmentStatus.DISBURSED) {
+                BigDecimal oldAmt = existing.getAmount();
+                LocalDate oldDate = existing.getPlannedReleaseDate();
+                existing.setTitle(item.title().trim());
+                existing.setAmount(computedAmount);
+                existing.setPercentage(computedPct);
+                if (item.plannedReleaseDate() != null) {
+                    existing.setPlannedReleaseDate(item.plannedReleaseDate());
+                }
+                if (existing.getMilestones() != null) {
+                    for (DisbursementMilestone m : existing.getMilestones()) {
+                        m.setAmount(computedAmount);
+                        if (existing.getPlannedReleaseDate() != null) {
+                            m.setDueDate(existing.getPlannedReleaseDate());
+                        }
+                    }
+                }
+                if (changeLog.length() > 0) changeLog.append("; ");
+                changeLog.append("Stage ").append(existing.getInstallmentNumber())
+                        .append(": ₹").append(oldAmt).append("→₹").append(computedAmount)
+                        .append(" (Date: ").append(oldDate).append("→").append(existing.getPlannedReleaseDate()).append(")");
+            } else if (existing == null) {
+                DisbursementInstallment added = new DisbursementInstallment();
+                added.setPlan(plan);
+                added.setInstallmentNumber(item.installmentNumber());
+                added.setTitle(item.title().trim());
+                added.setAmount(computedAmount);
+                added.setPercentage(computedPct);
+                added.setPlannedReleaseDate(item.plannedReleaseDate() != null
+                        ? item.plannedReleaseDate() : LocalDate.now().plusMonths(item.installmentNumber() - 1L));
+                added.setStatus(InstallmentStatus.PLANNED);
+                plan.addInstallment(added);
+            }
+        }
+
+        if (totalScheduled.compareTo(approvedAmount) != 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    String.format("Total amended schedule (₹%s) must equal approved grant amount (₹%s).",
+                            totalScheduled.toPlainString(), approvedAmount.toPlainString()));
+        }
+
+        if (request.notes() != null) {
+            plan.setNotes(request.notes().trim());
+        }
+        plan.addAuditEntry(new DisbursementPlanAudit(
+                plan,
+                admin,
+                "AMENDED",
+                "Reason: " + reason + (changeLog.length() > 0 ? " | Changes: " + changeLog : "")));
+        return toPlanResponse(planRepository.save(plan));
+    }
+
     @Transactional(readOnly = true)
     public DisbursementPlanResponse getPlanById(Long id, String email) {
         DisbursementPlan plan = planRepository.findById(id)
@@ -689,7 +882,10 @@ public class DisbursementService {
                 || (actor.getRole() == Role.BENEFICIARY && benUser != null
                         && Objects.equals(benUser.getId(), actor.getId()))
                 || (actor.getRole() == Role.OFFICER && assignedOfficer != null
-                        && Objects.equals(assignedOfficer.getId(), actor.getId()));
+                        && Objects.equals(assignedOfficer.getId(), actor.getId()))
+                || (actor.getRole() == Role.OFFICER && "FINANCE".equalsIgnoreCase(actor.getOfficerLevel())
+                        && Boolean.TRUE.equals(actor.getActive())
+                        && matchesFinanceState(actor, plan));
 
         if (!allowed) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
@@ -1280,6 +1476,9 @@ public class DisbursementService {
     // ==========================================
 
     private DisbursementPlanResponse toPlanResponse(DisbursementPlan plan) {
+        if (batchDisbursementService != null) {
+            return batchDisbursementService.toEnrichedPlanResponse(plan);
+        }
         GrantApplication app = plan.getApplication();
         Beneficiary ben = app != null ? app.getBeneficiary() : null;
         Scheme scheme = plan.getScheme();
@@ -1466,7 +1665,20 @@ public class DisbursementService {
         if (plan == null || plan.getApplication() == null || plan.getApplication().getBeneficiary() == null) {
             return false;
         }
-        String benState = plan.getApplication().getBeneficiary().getState();
+        GrantApplication app = plan.getApplication();
+        Beneficiary ben = app.getBeneficiary();
+        if (financeOfficer.getJurisdictionStateId() != null) {
+            Long benStateId = app.getState() != null ? app.getState().getId()
+                    : (ben.getStateEntity() != null ? ben.getStateEntity().getId() : null);
+            if (benStateId != null) {
+                return Objects.equals(financeOfficer.getJurisdictionStateId(), benStateId);
+            }
+        }
+        String benState = app.getState() != null && app.getState().getName() != null
+                ? app.getState().getName()
+                : (ben.getStateEntity() != null && ben.getStateEntity().getName() != null
+                        ? ben.getStateEntity().getName()
+                        : ben.getState());
         String offState = financeOfficer.getJurisdictionState();
         if (benState == null || benState.isBlank() || offState == null || offState.isBlank()) {
             return false;

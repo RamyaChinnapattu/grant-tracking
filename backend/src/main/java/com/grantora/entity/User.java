@@ -32,6 +32,20 @@ public class User {
     @Column(name = "jurisdiction_district", length = 100)
     private String jurisdictionDistrict;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "jurisdiction_state_id")
+    private State jurisdictionStateEntity;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "jurisdiction_district_id")
+    private District jurisdictionDistrictEntity;
+
+    @Transient
+    private Long jurisdictionStateId;
+
+    @Transient
+    private Long jurisdictionDistrictId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private Role role;
@@ -105,6 +119,38 @@ public class User {
 
     public void setJurisdictionDistrict(String jurisdictionDistrict) {
         this.jurisdictionDistrict = jurisdictionDistrict;
+    }
+
+    public State getJurisdictionStateEntity() {
+        return jurisdictionStateEntity;
+    }
+
+    public void setJurisdictionStateEntity(State jurisdictionStateEntity) {
+        this.jurisdictionStateEntity = jurisdictionStateEntity;
+    }
+
+    public District getJurisdictionDistrictEntity() {
+        return jurisdictionDistrictEntity;
+    }
+
+    public void setJurisdictionDistrictEntity(District jurisdictionDistrictEntity) {
+        this.jurisdictionDistrictEntity = jurisdictionDistrictEntity;
+    }
+
+    public Long getJurisdictionStateId() {
+        return jurisdictionStateId;
+    }
+
+    public void setJurisdictionStateId(Long jurisdictionStateId) {
+        this.jurisdictionStateId = jurisdictionStateId;
+    }
+
+    public Long getJurisdictionDistrictId() {
+        return jurisdictionDistrictId;
+    }
+
+    public void setJurisdictionDistrictId(Long jurisdictionDistrictId) {
+        this.jurisdictionDistrictId = jurisdictionDistrictId;
     }
 
     public Role getRole() {

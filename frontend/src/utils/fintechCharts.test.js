@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildDonutSlices, clampPercent } from "./fintechCharts.js";
+import {
+  buildDonutSlices,
+  buildSeriesChartGeometry,
+  clampPercent,
+} from "./fintechCharts.js";
 
 test("buildDonutSlices ignores zero/negative values and builds cumulative offsets", () => {
   const result = buildDonutSlices(
@@ -37,4 +41,27 @@ test("clampPercent bounds percentages cleanly between 0 and 100", () => {
   assert.equal(clampPercent(250, 200), 100);
   assert.equal(clampPercent(-10, 100), 0);
   assert.equal(clampPercent(10, 0), 0);
+});
+
+test("buildSeriesChartGeometry computes bars, polyline, area, and handles all-zero months", () => {
+  const zeroYear = [
+    { label: "Jan", count: 0 },
+    { label: "Feb", count: 0 },
+    { label: "Mar", count: 0 },
+  ];
+  const zeroGeo = buildSeriesChartGeometry(zeroYear);
+  assert.equal(zeroGeo.bars.length, 3);
+  assert.equal(zeroGeo.rawMax, 0);
+  assert.equal(zeroGeo.yMax, 4);
+  assert.equal(zeroGeo.bars[0].barH, 0);
+
+  const populated = [
+    { label: "Jan", count: 2 },
+    { label: "Feb", count: 8 },
+  ];
+  const popGeo = buildSeriesChartGeometry(populated);
+  assert.equal(popGeo.rawMax, 8);
+  assert.ok(popGeo.bars[1].barH > popGeo.bars[0].barH);
+  assert.ok(popGeo.polylinePoints.includes(","));
+  assert.ok(popGeo.areaPath.startsWith("M "));
 });

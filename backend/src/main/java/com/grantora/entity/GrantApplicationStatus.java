@@ -3,6 +3,7 @@ package com.grantora.entity;
 public enum GrantApplicationStatus {
     DRAFT,
     SUBMITTED,
+    READY_FOR_VERIFICATION,
     UNDER_VERIFICATION,
     FIELD_VERIFICATION,
     DISTRICT_REVIEW,

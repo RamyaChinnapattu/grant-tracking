@@ -114,7 +114,7 @@ export function getStepState(app, step) {
     if (["DISTRICT", "FINANCE"].includes(workflowStage) || ["DISTRICT_REVIEW", "FINANCE_REVIEW", "APPROVED"].includes(status)) {
       return "grant-stepper__step--completed";
     }
-    if (workflowStage === "FIELD" || ["SUBMITTED", "UNDER_VERIFICATION", "FIELD_VERIFICATION"].includes(status)) {
+    if (workflowStage === "FIELD" || ["SUBMITTED", "READY_FOR_VERIFICATION", "UNDER_VERIFICATION", "FIELD_VERIFICATION"].includes(status)) {
       return "grant-stepper__step--active";
     }
     return "";
@@ -195,6 +195,7 @@ export function getPendingActionText(app) {
 
   if (
     app.status === "SUBMITTED" ||
+    app.status === "READY_FOR_VERIFICATION" ||
     app.status === "UNDER_VERIFICATION" ||
     app.status === "FIELD_VERIFICATION" ||
     app.workflowStage === "FIELD"

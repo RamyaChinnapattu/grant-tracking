@@ -26,6 +26,7 @@ import {
   updateUser,
   deleteUser,
 } from "../services/userService";
+import { getDistrictsByState, getStates } from "../services/geoService";
 import { AlertBanner, PageHeader } from "../components/ui/SaaSPrimitives";
 import "../styles/AdminDashboard.css";
 import "../styles/AdminDashboardHome.css";
@@ -66,6 +67,9 @@ function AdminDashboard() {
 
   // Add User modal state
   const [showAddUserModal, setShowAddUserModal] = useState(false);
+  const [geoStates, setGeoStates] = useState([]);
+  const [geoDistricts, setGeoDistricts] = useState([]);
+  const [loadingGeoDistricts, setLoadingGeoDistricts] = useState(false);
   const [newUserForm, setNewUserForm] = useState({
     fullName: "",
     email: "",
@@ -73,8 +77,10 @@ function AdminDashboard() {
     password: "",
     role: "OFFICER",
     officerLevel: "FIELD",
-    jurisdictionState: "Karnataka",
-    jurisdictionDistrict: "Bengaluru Urban",
+    jurisdictionStateId: "",
+    jurisdictionDistrictId: "",
+    jurisdictionState: "",
+    jurisdictionDistrict: "",
   });
   const [userFormError, setUserFormError] = useState("");
   const [submittingUser, setSubmittingUser] = useState(false);
@@ -84,12 +90,14 @@ function AdminDashboard() {
     setError("");
 
     try {
-      const [benefsRes, usersRes] = await Promise.all([
+      const [benefsRes, usersRes, statesRes] = await Promise.all([
         getBeneficiaries().catch(() => ({ data: [] })),
         getUsers().catch(() => ({ data: [] })),
+        getStates().catch(() => ({ data: [] })),
       ]);
       setBeneficiaries(benefsRes.data || []);
       setUsers(usersRes.data || []);
+      setGeoStates(Array.isArray(statesRes.data) ? statesRes.data : []);
     } catch (err) {
       setError(
         err.response?.data?.message ||
@@ -98,6 +106,37 @@ function AdminDashboard() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleNewUserStateChange = async (selectedStateId) => {
+    const matchedState = geoStates.find((s) => String(s.id) === String(selectedStateId));
+    setNewUserForm((prev) => ({
+      ...prev,
+      jurisdictionStateId: selectedStateId,
+      jurisdictionState: matchedState ? matchedState.name : "",
+      jurisdictionDistrictId: "",
+      jurisdictionDistrict: "",
+    }));
+    setGeoDistricts([]);
+    if (!selectedStateId) return;
+    try {
+      setLoadingGeoDistricts(true);
+      const res = await getDistrictsByState(selectedStateId);
+      setGeoDistricts(Array.isArray(res.data) ? res.data : []);
+    } catch {
+      setGeoDistricts([]);
+    } finally {
+      setLoadingGeoDistricts(false);
+    }
+  };
+
+  const handleNewUserDistrictChange = (selectedDistrictId) => {
+    const matchedDistrict = geoDistricts.find((d) => String(d.id) === String(selectedDistrictId));
+    setNewUserForm((prev) => ({
+      ...prev,
+      jurisdictionDistrictId: selectedDistrictId,
+      jurisdictionDistrict: matchedDistrict ? matchedDistrict.name : "",
+    }));
   };
 
   useEffect(() => {
@@ -221,11 +260,20 @@ function AdminDashboard() {
       };
 
       if (newUserForm.role === "OFFICER") {
+        if (!newUserForm.jurisdictionStateId) {
+          throw new Error("Jurisdiction state is required.");
+        }
         payload.officerLevel = newUserForm.officerLevel;
+        payload.jurisdictionStateId = Number(newUserForm.jurisdictionStateId);
         payload.jurisdictionState = newUserForm.jurisdictionState.trim();
         if (newUserForm.officerLevel !== "FINANCE") {
+          if (!newUserForm.jurisdictionDistrictId) {
+            throw new Error("Jurisdiction district is required for Field and District officers.");
+          }
+          payload.jurisdictionDistrictId = Number(newUserForm.jurisdictionDistrictId);
           payload.jurisdictionDistrict = newUserForm.jurisdictionDistrict.trim();
         } else {
+          payload.jurisdictionDistrictId = null;
           payload.jurisdictionDistrict = null;
         }
       }
@@ -233,6 +281,7 @@ function AdminDashboard() {
       const res = await createUser(payload);
       setUsers((prev) => [res.data, ...prev]);
       setShowAddUserModal(false);
+      setGeoDistricts([]);
       setNewUserForm({
         fullName: "",
         email: "",
@@ -240,8 +289,10 @@ function AdminDashboard() {
         password: "",
         role: "OFFICER",
         officerLevel: "FIELD",
-        jurisdictionState: "Karnataka",
-        jurisdictionDistrict: "Bengaluru Urban",
+        jurisdictionStateId: "",
+        jurisdictionDistrictId: "",
+        jurisdictionState: "",
+        jurisdictionDistrict: "",
       });
       setSuccessMessage("Officer user created successfully.");
       setTimeout(() => setSuccessMessage(""), 4000);
@@ -794,38 +845,45 @@ function AdminDashboard() {
                       </div>
 
                       <div className="admin-form-group">
-                        <label className="admin-form-label">Jurisdiction State *</label>
-                        <input
-                          type="text"
-                          className="admin-form-input"
-                          placeholder="State"
-                          value={newUserForm.jurisdictionState}
-                          onChange={(e) =>
-                            setNewUserForm({
-                              ...newUserForm,
-                              jurisdictionState: e.target.value,
-                            })
-                          }
+                        <label className="admin-form-label">Jurisdiction State / UT *</label>
+                        <select
+                          className="admin-form-select"
+                          value={newUserForm.jurisdictionStateId}
+                          onChange={(e) => handleNewUserStateChange(e.target.value)}
                           required
-                        />
+                        >
+                          <option value="">Select State / Union Territory</option>
+                          {geoStates.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name} ({s.code})
+                            </option>
+                          ))}
+                        </select>
                       </div>
 
                       {newUserForm.officerLevel !== "FINANCE" && (
                         <div className="admin-form-group">
                           <label className="admin-form-label">Jurisdiction District *</label>
-                          <input
-                            type="text"
-                            className="admin-form-input"
-                            placeholder="District"
-                            value={newUserForm.jurisdictionDistrict}
-                            onChange={(e) =>
-                              setNewUserForm({
-                                ...newUserForm,
-                                jurisdictionDistrict: e.target.value,
-                              })
-                            }
+                          <select
+                            className="admin-form-select"
+                            value={newUserForm.jurisdictionDistrictId}
+                            onChange={(e) => handleNewUserDistrictChange(e.target.value)}
+                            disabled={!newUserForm.jurisdictionStateId || loadingGeoDistricts}
                             required
-                          />
+                          >
+                            <option value="">
+                              {!newUserForm.jurisdictionStateId
+                                ? "Select a state first"
+                                : loadingGeoDistricts
+                                  ? "Loading districts..."
+                                  : "Select District"}
+                            </option>
+                            {geoDistricts.map((d) => (
+                              <option key={d.id} value={d.id}>
+                                {d.name} ({d.code})
+                              </option>
+                            ))}
+                          </select>
                         </div>
                       )}
                     </>

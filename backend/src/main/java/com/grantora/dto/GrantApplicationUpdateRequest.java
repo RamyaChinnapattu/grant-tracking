@@ -1,5 +1,6 @@
 package com.grantora.dto;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
@@ -13,5 +14,14 @@ public record GrantApplicationUpdateRequest(
         @NotBlank @Size(max = 10000) String applicationDetails,
         @NotNull @DecimalMin(value = "0.01") @Digits(integer = 10, fraction = 2)
         BigDecimal requestedAmount,
-        @Size(max = 100) List<EligibilityAnswer> eligibilityAnswers
-) {}
+        @Size(max = 100) List<EligibilityAnswer> eligibilityAnswers,
+        @JsonAlias({"applicationSubmissionStatus"})
+        @Size(max = 40) String submissionStatus
+) {
+    public GrantApplicationUpdateRequest(
+            String applicationDetails,
+            BigDecimal requestedAmount,
+            List<EligibilityAnswer> eligibilityAnswers) {
+        this(applicationDetails, requestedAmount, eligibilityAnswers, null);
+    }
+}

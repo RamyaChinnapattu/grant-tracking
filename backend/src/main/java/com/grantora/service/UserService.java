@@ -1,15 +1,25 @@
 package com.grantora.service;
 
+import com.grantora.entity.District;
+import com.grantora.entity.DistrictOfficerAssignment;
+import com.grantora.entity.State;
 import com.grantora.entity.User;
 import com.grantora.entity.Role;
+import com.grantora.repository.DistrictOfficerAssignmentRepository;
+import com.grantora.repository.DistrictRepository;
+import com.grantora.repository.StateRepository;
 import com.grantora.repository.UserRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 
 @Service
 @Transactional
@@ -18,6 +28,10 @@ public class UserService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final AuditService auditService;
+    private StateRepository stateRepository;
+    private DistrictRepository districtRepository;
+    private DistrictOfficerAssignmentRepository assignmentRepository;
+    private GeoMasterService geoMasterService;
 
     public UserService(
             UserRepository userRepository,
@@ -26,6 +40,18 @@ public class UserService {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.auditService = auditService;
+    }
+
+    @Autowired(required = false)
+    public void setGeoDependencies(
+            StateRepository stateRepository,
+            DistrictRepository districtRepository,
+            DistrictOfficerAssignmentRepository assignmentRepository,
+            GeoMasterService geoMasterService) {
+        this.stateRepository = stateRepository;
+        this.districtRepository = districtRepository;
+        this.assignmentRepository = assignmentRepository;
+        this.geoMasterService = geoMasterService;
     }
 
     public List<User> getAllUsers() {
@@ -68,6 +94,7 @@ public class UserService {
         }
 
         User createdUser = userRepository.save(user);
+        syncDistrictOfficerAssignment(createdUser);
 
         auditService.recordAudit(
                 "USER_CREATED",
@@ -96,15 +123,24 @@ public class UserService {
         existingUser.setFullName(updatedUser.getFullName() != null ? updatedUser.getFullName().trim() : existingUser.getFullName());
         existingUser.setEmail(newEmail);
         existingUser.setPhone(updatedUser.getPhone() != null ? updatedUser.getPhone().trim() : null);
-        existingUser.setRole(updatedUser.getRole());
-        existingUser.setActive(updatedUser.getActive());
+        if (updatedUser.getRole() != null) {
+            existingUser.setRole(updatedUser.getRole());
+        } else if (existingUser.getRole() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "User role is required");
+        }
+        if (updatedUser.getActive() != null) {
+            existingUser.setActive(updatedUser.getActive());
+        }
         existingUser.setOfficerLevel(updatedUser.getOfficerLevel());
         existingUser.setJurisdictionState(updatedUser.getJurisdictionState());
         existingUser.setJurisdictionDistrict(updatedUser.getJurisdictionDistrict());
+        existingUser.setJurisdictionStateId(updatedUser.getJurisdictionStateId());
+        existingUser.setJurisdictionDistrictId(updatedUser.getJurisdictionDistrictId());
 
         validateOfficerJurisdiction(existingUser);
 
         User savedUser = userRepository.save(existingUser);
+        syncDistrictOfficerAssignment(savedUser);
 
         auditService.recordAudit(
                 "USER_UPDATED",
@@ -134,16 +170,62 @@ public class UserService {
             user.setOfficerLevel(null);
             user.setJurisdictionState(null);
             user.setJurisdictionDistrict(null);
+            user.setJurisdictionStateEntity(null);
+            user.setJurisdictionDistrictEntity(null);
             return;
         }
 
-        String level = user.getOfficerLevel();
+        String level = user.getOfficerLevel() != null
+                ? user.getOfficerLevel().trim().toUpperCase(Locale.ROOT)
+                : null;
+        user.setOfficerLevel(level);
 
         if (level == null
                 || !List.of("FIELD", "DISTRICT", "FINANCE").contains(level)) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Officer level must be FIELD, DISTRICT, or FINANCE");
+        }
+
+        State resolvedState = null;
+        if (user.getJurisdictionStateId() != null && stateRepository != null) {
+            resolvedState = stateRepository.findById(user.getJurisdictionStateId())
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST, "Selected jurisdiction state was not found"));
+            user.setJurisdictionStateEntity(resolvedState);
+            user.setJurisdictionState(resolvedState.getName());
+        } else if (user.getJurisdictionState() != null && !user.getJurisdictionState().isBlank() && geoMasterService != null) {
+            resolvedState = geoMasterService.findStateByNameOrCode(user.getJurisdictionState()).orElse(null);
+            if (resolvedState != null) {
+                user.setJurisdictionStateEntity(resolvedState);
+                user.setJurisdictionState(resolvedState.getName());
+            }
+        }
+
+        if ("FINANCE".equals(level)) {
+            if (user.getJurisdictionState() == null || user.getJurisdictionState().isBlank()) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Officer jurisdiction state is required");
+            }
+            user.setJurisdictionDistrict(null);
+            user.setJurisdictionDistrictEntity(null);
+            return;
+        }
+
+        if (user.getJurisdictionDistrictId() != null && districtRepository != null) {
+            District resolvedDistrict = districtRepository.findByIdWithState(user.getJurisdictionDistrictId())
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST, "Selected jurisdiction district was not found"));
+            if (resolvedState != null && !Objects.equals(resolvedDistrict.getState().getId(), resolvedState.getId())) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST, "Selected district does not belong to the selected state");
+            }
+            user.setJurisdictionStateEntity(resolvedDistrict.getState());
+            user.setJurisdictionDistrictEntity(resolvedDistrict);
+            user.setJurisdictionState(resolvedDistrict.getState().getName());
+            user.setJurisdictionDistrict(resolvedDistrict.getName());
+            return;
         }
 
         if (user.getJurisdictionState() == null
@@ -153,16 +235,46 @@ public class UserService {
                     "Officer jurisdiction state is required");
         }
 
-        if (!"FINANCE".equals(level)
-                && (user.getJurisdictionDistrict() == null
-                        || user.getJurisdictionDistrict().isBlank())) {
+        if (user.getJurisdictionDistrict() == null
+                || user.getJurisdictionDistrict().isBlank()) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Field and district officers require a district");
         }
 
-        if ("FINANCE".equals(level)) {
-            user.setJurisdictionDistrict(null);
+        if (resolvedState != null && geoMasterService != null) {
+            District resolvedDistrict = geoMasterService
+                    .findDistrictByStateAndName(resolvedState, user.getJurisdictionDistrict())
+                    .orElse(null);
+            if (resolvedDistrict != null) {
+                user.setJurisdictionDistrictEntity(resolvedDistrict);
+                user.setJurisdictionDistrict(resolvedDistrict.getName());
+            }
         }
+    }
+
+    private void syncDistrictOfficerAssignment(User user) {
+        if (assignmentRepository == null || user.getRole() != Role.OFFICER) {
+            return;
+        }
+        String level = user.getOfficerLevel();
+        if (!"FIELD".equals(level) && !"DISTRICT".equals(level)) {
+            return;
+        }
+        District district = user.getJurisdictionDistrictEntity();
+        if (district == null) {
+            return;
+        }
+        DistrictOfficerAssignment assignment = assignmentRepository
+                .findByDistrict_IdAndOfficer_IdAndOfficerLevel(district.getId(), user.getId(), level)
+                .orElseGet(DistrictOfficerAssignment::new);
+        assignment.setDistrict(district);
+        assignment.setOfficer(user);
+        assignment.setOfficerLevel(level);
+        assignment.setActive(Boolean.TRUE.equals(user.getActive()));
+        if (assignment.getAssignedAt() == null) {
+            assignment.setAssignedAt(LocalDateTime.now());
+        }
+        assignmentRepository.save(assignment);
     }
 }

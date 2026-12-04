@@ -71,7 +71,8 @@
   font-weight: 650;
 }
 
-.login-form input {
+.login-form input,
+.login-form select {
   width: 100%;
   box-sizing: border-box;
   height: 42px;
@@ -85,7 +86,8 @@
   transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease;
 }
 
-.login-form input:focus-visible {
+.login-form input:focus-visible,
+.login-form select:focus-visible {
   outline: none;
   background: #ffffff;
   border-color: var(--color-indigo);
